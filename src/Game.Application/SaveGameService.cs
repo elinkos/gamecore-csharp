@@ -25,9 +25,12 @@ public sealed class SaveGameService
 		return saveGame;
 	}
 
-    public void LoadSave(SaveGame saveGame)
+    public void LoadSave(SaveGame saveGame) => LoadSave(saveGame, migrationChain: null);
+
+    public void LoadSave(SaveGame saveGame, SaveMigrationChain? migrationChain)
     {
-        saveGame = saveGame.UpgradeToCurrent();
+        ArgumentNullException.ThrowIfNull(saveGame);
+        saveGame = saveGame.UpgradeToCurrent(migrationChain);
         // 第二道防线：即便有调用方绕过 LocalSaveStore 直接塞入存档，越界字段也必须以
         // 带错误列表的 SaveGameValidationException 拒绝，而不是让 CurrencyState.Restore 之类
         // 抛裸 ArgumentOutOfRangeException，从而让存储层与恢复层对“有效存档”的判定一致。

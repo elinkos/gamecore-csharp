@@ -326,7 +326,11 @@ public sealed record SaveGame(
         Quests ?? new QuestState();
 
     /// <summary>显式迁移链升级到当前版本。开发期默认链为空：除当前版本外全部拒绝。</summary>
-    public SaveGame UpgradeToCurrent() => SaveMigrationChain.DevelopmentDefault.Upgrade(this);
+    public SaveGame UpgradeToCurrent() => UpgradeToCurrent(null);
+
+    /// <summary>使用自定义显式迁移链升级存档到当前版本；传入 null 时回退到开发期默认链。</summary>
+    public SaveGame UpgradeToCurrent(SaveMigrationChain? migrationChain) =>
+        (migrationChain ?? SaveMigrationChain.DevelopmentDefault).Upgrade(this);
 
     /// <summary>
     /// GameId 互载防护（roadmap §8.1：不同游戏不能意外互相加载）。

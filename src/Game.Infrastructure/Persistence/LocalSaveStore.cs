@@ -34,22 +34,28 @@ public sealed class LocalSaveStore
 	private readonly Func<SaveGame> _createSave;
 	private readonly IDiagnosticLogger _logger;
 	private readonly IClock _clock;
+	private readonly SaveMigrationChain? _migrationChain;
 
 	/// <summary>
 	/// 兼容旧调用方的构造：未注入时钟时使用系统时钟（<see cref="SystemClock.Instance"/>）。
 	/// 新装配点应使用带 <see cref="IClock"/> 或 <see cref="FromStorage"/> 的重载，以便测试与宿主控制存档时间戳与存储介质。
 	/// </summary>
 	public LocalSaveStore(IUserDirectory userDirectory, Func<SaveGame> createSave, IDiagnosticLogger logger)
-		: this(new FileSystemPersistenceStorage(userDirectory), createSave, logger, SystemClock.Instance)
+		: this(new FileSystemPersistenceStorage(userDirectory), createSave, logger, SystemClock.Instance, null)
 	{
 	}
 
 	public LocalSaveStore(IUserDirectory userDirectory, Func<SaveGame> createSave, IDiagnosticLogger logger, IClock clock)
-		: this(new FileSystemPersistenceStorage(userDirectory), createSave, logger, clock)
+		: this(new FileSystemPersistenceStorage(userDirectory), createSave, logger, clock, null)
 	{
 	}
 
-	private LocalSaveStore(IPersistenceStorage storage, Func<SaveGame> createSave, IDiagnosticLogger logger, IClock clock)
+	private LocalSaveStore(
+		IPersistenceStorage storage,
+		Func<SaveGame> createSave,
+		IDiagnosticLogger logger,
+		IClock clock,
+		SaveMigrationChain? migrationChain)
 	{
 		ArgumentNullException.ThrowIfNull(storage);
 		ArgumentNullException.ThrowIfNull(createSave);
@@ -58,14 +64,16 @@ public sealed class LocalSaveStore
 		_createSave = createSave;
 		_logger = logger ?? NullDiagnosticLogger.Instance;
 		_clock = clock;
+		_migrationChain = migrationChain;
 	}
 
 	public static LocalSaveStore FromStorage(
 		IPersistenceStorage storage,
 		Func<SaveGame> createSave,
 		IDiagnosticLogger? logger = null,
-		IClock? clock = null) =>
-		new(storage, createSave, logger ?? NullDiagnosticLogger.Instance, clock ?? SystemClock.Instance);
+		IClock? clock = null,
+		SaveMigrationChain? migrationChain = null) =>
+		new(storage, createSave, logger ?? NullDiagnosticLogger.Instance, clock ?? SystemClock.Instance, migrationChain);
 
 	public string SaveCurrentSession(int slotIndex)
 	{
@@ -265,7 +273,7 @@ public sealed class LocalSaveStore
 			SaveGame upgradedSaveGame;
 			try
 			{
-				upgradedSaveGame = rawEnvelope.SaveGame.UpgradeToCurrent();
+				upgradedSaveGame = rawEnvelope.SaveGame.UpgradeToCurrent(_migrationChain);
 			}
 			catch (InvalidOperationException exception)
 			{

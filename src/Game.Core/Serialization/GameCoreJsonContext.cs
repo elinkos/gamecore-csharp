@@ -1,7 +1,10 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Game.Core.Localization;
 using Game.Core.Model;
 using Game.Core.Persistence;
+using Game.Core.Simulation;
+using Game.Core.StatusEffects;
 
 namespace Game.Core.Serialization;
 
@@ -15,6 +18,9 @@ namespace Game.Core.Serialization;
 [JsonSerializable(typeof(SaveGame))]
 [JsonSerializable(typeof(GameProfileRecord))]
 [JsonSerializable(typeof(GameProfile))]
+[JsonSerializable(typeof(FixedStepSnapshot))]
+[JsonSerializable(typeof(StatusEffectSnapshot))]
+[JsonSerializable(typeof(LocalizationSnapshot))]
 public partial class GameCoreJsonContext : JsonSerializerContext
 {
     public static GameCoreJsonContext PortableDefault { get; } = new(GameJson.CreateOptionsWithoutResolver());
