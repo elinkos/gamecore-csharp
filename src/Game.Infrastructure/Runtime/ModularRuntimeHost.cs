@@ -1,0 +1,254 @@
+using System.Text.Json;
+using Game.Core.Persistence;
+using Game.Core.Runtime;
+using Game.Core.Serialization;
+using Game.Infrastructure.Persistence;
+
+namespace Game.Infrastructure.Runtime;
+
+public enum ModularLoadFailureReason
+{
+    None = 0,
+    MissingSave,
+    TransientIoExhausted,
+    InvalidFormat,
+    GameIdMismatch,
+    VersionUnsupported,
+}
+
+/// <summary>
+/// 引擎无关的模块化运行时宿主适配器：通过 <see cref="IPersistenceStorage"/> 与 NativeAOT JSON 源生成，
+/// 为任意品类 C# 游戏提供建档、槽位存/读档、命名存档、自动存档与迁移管线，
+/// 不触发或依赖 <c>Game.Application.GameSession</c> 中的 RPG/武侠专有服务。
+/// </summary>
+public sealed class ModularRuntimeHost
+{
+    public const int DefaultSlotCount = 4;
+    private const string SlotFileNameFormat = "slot-{0}.json";
+    private const string AutoSaveFileName = "autosave.json";
+
+    private readonly IPersistenceStorage _storage;
+    private readonly Func<ModularGameRuntime> _createRuntime;
+    private readonly ModularSaveMigrationChain? _migrations;
+    private readonly string _saveDirectory;
+    private readonly bool _indentedJson;
+
+    public ModularRuntimeHost(
+        IPersistenceStorage storage,
+        Func<ModularGameRuntime> createRuntime,
+        ModularSaveMigrationChain? migrations = null,
+        string saveDirectory = "saves",
+        bool indentedJson = false)
+    {
+        ArgumentNullException.ThrowIfNull(storage);
+        ArgumentNullException.ThrowIfNull(createRuntime);
+        ArgumentException.ThrowIfNullOrWhiteSpace(saveDirectory);
+
+        _storage = storage;
+        _createRuntime = createRuntime;
+        _migrations = migrations;
+        _saveDirectory = PersistencePath.NormalizeRelativePath(saveDirectory);
+        _indentedJson = indentedJson;
+    }
+
+    public ModularGameRuntime? CurrentRuntime { get; private set; }
+
+    /// <summary>新建一局模块化运行时并设为当前活跃实例。</summary>
+    public ModularGameRuntime StartNew()
+    {
+        var runtime = _createRuntime()
+            ?? throw new InvalidOperationException("Runtime factory returned null.");
+        CurrentRuntime = runtime;
+        return runtime;
+    }
+
+    public ModularGameRuntime EnsureStarted() => CurrentRuntime ?? StartNew();
+
+    public bool HasSlot(int slotIndex)
+    {
+        ValidateSlotIndex(slotIndex);
+        return _storage.Exists(ResolveSlotPath(slotIndex));
+    }
+
+    public bool HasAutoSave() => _storage.Exists(ResolveAutoSavePath());
+
+    public bool HasNamed(string saveKey) => _storage.Exists(ResolveNamedPath(saveKey));
+
+    public string SaveSlot(int slotIndex)
+    {
+        ValidateSlotIndex(slotIndex);
+        return SaveAtLogicalPath(ResolveSlotPath(slotIndex));
+    }
+
+    public string SaveAutoSave() => SaveAtLogicalPath(ResolveAutoSavePath());
+
+    public string SaveNamed(string saveKey) => SaveAtLogicalPath(ResolveNamedPath(saveKey));
+
+    public ModularGameRuntime LoadSlot(int slotIndex)
+    {
+        ValidateSlotIndex(slotIndex);
+        return LoadAtLogicalPathOrThrow(ResolveSlotPath(slotIndex));
+    }
+
+    public ModularGameRuntime LoadAutoSave() => LoadAtLogicalPathOrThrow(ResolveAutoSavePath());
+
+    public ModularGameRuntime LoadNamed(string saveKey) => LoadAtLogicalPathOrThrow(ResolveNamedPath(saveKey));
+
+    public bool TryLoadSlot(
+        int slotIndex,
+        out ModularGameRuntime? runtime,
+        out ModularLoadFailureReason failureReason,
+        out string? errorMessage)
+    {
+        ValidateSlotIndex(slotIndex);
+        return TryLoadAtLogicalPath(ResolveSlotPath(slotIndex), out runtime, out failureReason, out errorMessage);
+    }
+
+    public bool TryLoadAutoSave(
+        out ModularGameRuntime? runtime,
+        out ModularLoadFailureReason failureReason,
+        out string? errorMessage) =>
+        TryLoadAtLogicalPath(ResolveAutoSavePath(), out runtime, out failureReason, out errorMessage);
+
+    public bool TryLoadNamed(
+        string saveKey,
+        out ModularGameRuntime? runtime,
+        out ModularLoadFailureReason failureReason,
+        out string? errorMessage) =>
+        TryLoadAtLogicalPath(ResolveNamedPath(saveKey), out runtime, out failureReason, out errorMessage);
+
+    public bool DeleteSlot(int slotIndex)
+    {
+        ValidateSlotIndex(slotIndex);
+        return _storage.Delete(ResolveSlotPath(slotIndex));
+    }
+
+    public bool DeleteAutoSave() => _storage.Delete(ResolveAutoSavePath());
+
+    public bool DeleteNamed(string saveKey) => _storage.Delete(ResolveNamedPath(saveKey));
+
+    private string SaveAtLogicalPath(string logicalPath)
+    {
+        var runtime = EnsureStarted();
+        var json = runtime.SaveToJson(_indentedJson);
+        return _storage.WriteAllText(logicalPath, json);
+    }
+
+    private ModularGameRuntime LoadAtLogicalPathOrThrow(string logicalPath)
+    {
+        if (TryLoadAtLogicalPath(logicalPath, out var runtime, out var reason, out var errorMessage)
+            && runtime is not null)
+        {
+            return runtime;
+        }
+
+        if (reason == ModularLoadFailureReason.MissingSave)
+        {
+            throw new FileNotFoundException(errorMessage ?? $"Modular save '{logicalPath}' does not exist.", logicalPath);
+        }
+
+        throw new InvalidDataException(errorMessage ?? $"Failed to load modular save '{logicalPath}' ({reason}).");
+    }
+
+    private bool TryLoadAtLogicalPath(
+        string logicalPath,
+        out ModularGameRuntime? runtime,
+        out ModularLoadFailureReason failureReason,
+        out string? errorMessage)
+    {
+        var status = _storage.TryReadAllText(logicalPath, out var json, out var readError);
+        if (status == PersistenceReadStatus.NotFound)
+        {
+            runtime = null;
+            failureReason = ModularLoadFailureReason.MissingSave;
+            errorMessage = $"Save '{_storage.DescribeLocation(logicalPath)}' does not exist.";
+            return false;
+        }
+
+        if (status != PersistenceReadStatus.Success || string.IsNullOrWhiteSpace(json))
+        {
+            runtime = null;
+            failureReason = status == PersistenceReadStatus.TransientIoExhausted
+                ? ModularLoadFailureReason.TransientIoExhausted
+                : ModularLoadFailureReason.InvalidFormat;
+            errorMessage = readError?.Message ?? $"Unable to read save '{_storage.DescribeLocation(logicalPath)}'.";
+            return false;
+        }
+
+        ModularSaveEnvelope? envelope;
+        try
+        {
+            envelope = JsonSerializer.Deserialize(json, GameCoreJsonContext.PortableDefault.ModularSaveEnvelope);
+        }
+        catch (JsonException ex)
+        {
+            runtime = null;
+            failureReason = ModularLoadFailureReason.InvalidFormat;
+            errorMessage = $"Corrupt modular save JSON at '{_storage.DescribeLocation(logicalPath)}': {ex.Message}";
+            return false;
+        }
+
+        if (envelope is null)
+        {
+            runtime = null;
+            failureReason = ModularLoadFailureReason.InvalidFormat;
+            errorMessage = $"Save '{_storage.DescribeLocation(logicalPath)}' deserialized to null.";
+            return false;
+        }
+
+        var candidate = _createRuntime()
+            ?? throw new InvalidOperationException("Runtime factory returned null.");
+        try
+        {
+            candidate.Restore(envelope, _migrations);
+        }
+        catch (ModularSaveMigrationException ex)
+        {
+            candidate.Dispose();
+            runtime = null;
+            failureReason = ex.DiagnosticCode == SaveDiagnosticCodes.GameIdMismatch
+                ? ModularLoadFailureReason.GameIdMismatch
+                : ModularLoadFailureReason.VersionUnsupported;
+            errorMessage = ex.Message;
+            return false;
+        }
+        catch (Exception ex) when (ex is InvalidDataException or JsonException)
+        {
+            candidate.Dispose();
+            runtime = null;
+            failureReason = ModularLoadFailureReason.InvalidFormat;
+            errorMessage = ex.Message;
+            return false;
+        }
+
+        CurrentRuntime = candidate;
+        runtime = candidate;
+        failureReason = ModularLoadFailureReason.None;
+        errorMessage = null;
+        return true;
+    }
+
+    private string ResolveSlotPath(int slotIndex) =>
+        PersistencePath.NormalizeRelativePath($"{_saveDirectory}/{string.Format(SlotFileNameFormat, slotIndex)}");
+
+    private string ResolveAutoSavePath() =>
+        PersistencePath.NormalizeRelativePath($"{_saveDirectory}/{AutoSaveFileName}");
+
+    private string ResolveNamedPath(string saveKey)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(saveKey);
+        var trimmed = saveKey.Trim();
+        var fileName = trimmed.EndsWith(".json", StringComparison.OrdinalIgnoreCase)
+            ? trimmed
+            : $"{trimmed}.json";
+        return PersistencePath.NormalizeRelativePath($"{_saveDirectory}/{fileName}");
+    }
+
+    private static void ValidateSlotIndex(int slotIndex)
+    {
+        if (slotIndex < 1)
+        {
+            throw new ArgumentOutOfRangeException(nameof(slotIndex), slotIndex, "Save slot index must be >= 1.");
+        }
+    }
+}
