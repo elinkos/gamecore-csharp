@@ -1,0 +1,9 @@
+[
+  {
+    "id": "sample_path",
+    "name": "Sample Path",
+    "order": 1,
+    "description": "Sample cultivation path for loader tests.",
+    "speedModifier": 1.0
+  }
+]

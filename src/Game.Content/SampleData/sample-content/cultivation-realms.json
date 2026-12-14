@@ -1,0 +1,12 @@
+[
+  {
+    "id": "sample_realm",
+    "name": "Sample Realm",
+    "pathId": "sample_path",
+    "order": 1,
+    "breakthroughBaseChance": 1.0,
+    "baseMultiplier": 1.0,
+    "perRankIncrement": 0.1,
+    "description": "Sample cultivation realm for loader tests."
+  }
+]

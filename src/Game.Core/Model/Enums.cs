@@ -1,0 +1,171 @@
+using System.Text.Json.Serialization;
+
+namespace Game.Core.Model;
+
+public enum CharacterGender
+{
+    [JsonStringEnumMemberName("male")]
+    Male,
+    [JsonStringEnumMemberName("female")]
+    Female,
+    [JsonStringEnumMemberName("neutral")]
+    Neutral,
+    [JsonStringEnumMemberName("animal")]
+    Animal,
+    [JsonStringEnumMemberName("eunuch")]
+    Eunuch,
+}
+
+public enum WeaponType
+{
+    [JsonStringEnumMemberName("quanzhang")]
+    Quanzhang,
+    [JsonStringEnumMemberName("jianfa")]
+    Jianfa,
+    [JsonStringEnumMemberName("daofa")]
+    Daofa,
+    [JsonStringEnumMemberName("qimen")]
+    Qimen,
+    [JsonStringEnumMemberName("internal_skill")]
+    InternalSkill,
+    [JsonStringEnumMemberName("unknown")]
+    Unknown
+}
+
+public enum ItemType
+{
+    [JsonStringEnumMemberName("consumable")]
+    Consumable,
+    [JsonStringEnumMemberName("equipment")]
+    Equipment,
+    [JsonStringEnumMemberName("skill_book")]
+    SkillBook,
+    [JsonStringEnumMemberName("quest_item")]
+    QuestItem,
+    [JsonStringEnumMemberName("special_skill_book")]
+    SpecialSkillBook,
+    [JsonStringEnumMemberName("talent_book")]
+    TalentBook,
+    [JsonStringEnumMemberName("booster")]
+    Booster,
+    [JsonStringEnumMemberName("utility")]
+    Utility,
+}
+
+public enum EquipmentSlotType
+{
+    [JsonStringEnumMemberName("weapon")]
+    Weapon,
+    [JsonStringEnumMemberName("armor")]
+    Armor,
+    [JsonStringEnumMemberName("accessory")]
+    Accessory,
+}
+
+public enum StatType
+{
+    [JsonStringEnumMemberName("bili")]
+    Bili,
+    [JsonStringEnumMemberName("dingli")]
+    Dingli,
+    [JsonStringEnumMemberName("fuyuan")]
+    Fuyuan,
+    [JsonStringEnumMemberName("gengu")]
+    Gengu,
+    [JsonStringEnumMemberName("jianfa")]
+    Jianfa,
+    [JsonStringEnumMemberName("daofa")]
+    Daofa,
+    [JsonStringEnumMemberName("quanzhang")]
+    Quanzhang,
+    [JsonStringEnumMemberName("qimen")]
+    Qimen,
+    [JsonStringEnumMemberName("shenfa")]
+    Shenfa,
+    [JsonStringEnumMemberName("wuxing")]
+    Wuxing,
+    [JsonStringEnumMemberName("wuxue")]
+    Wuxue,
+    [JsonStringEnumMemberName("max_hp")]
+    MaxHp,
+    [JsonStringEnumMemberName("max_mp")]
+    MaxMp,
+    [JsonStringEnumMemberName("attack")]
+    Attack,
+    [JsonStringEnumMemberName("defence")]
+    Defence,
+    [JsonStringEnumMemberName("evasion")]
+    Evasion,
+    [JsonStringEnumMemberName("accuracy")]
+    Accuracy,
+    [JsonStringEnumMemberName("crit_chance")]
+    CritChance,
+    [JsonStringEnumMemberName("crit_mult")]
+    CritMult,
+    [JsonStringEnumMemberName("anti_crit_chance")]
+    AntiCritChance,
+    [JsonStringEnumMemberName("lifesteal")]
+    Lifesteal,
+    [JsonStringEnumMemberName("anti_debuff")]
+    AntiDebuff,
+    [JsonStringEnumMemberName("speed")]
+    Speed,
+    [JsonStringEnumMemberName("movement")]
+    Movement,
+    [JsonStringEnumMemberName("max_aegis")]
+    MaxAegis,
+    [JsonStringEnumMemberName("max_stamina")]
+    MaxStamina,
+    [JsonStringEnumMemberName("max_energy")]
+    MaxEnergy,
+    [JsonStringEnumMemberName("xinzhi")]
+    Xinzhi,
+    [JsonStringEnumMemberName("xinxing")]
+    Xinxing,
+    [JsonStringEnumMemberName("meili")]
+    Meili,
+    [JsonStringEnumMemberName("neixi")]
+    Neixi,
+    [JsonStringEnumMemberName("tipo")]
+    Tipo,
+    [JsonStringEnumMemberName("xinshen")]
+    Xinshen,
+    [JsonStringEnumMemberName("shouming")]
+    Shouming,
+    [JsonStringEnumMemberName("yazhi")]
+    Yazhi,
+    [JsonStringEnumMemberName("zhaojia")]
+    Zhaojia,
+    [JsonStringEnumMemberName("dongcha")]
+    Dongcha,
+    [JsonStringEnumMemberName("yizhi")]
+    Yizhi,
+    [JsonStringEnumMemberName("naixing")]
+    Naixing,
+    [JsonStringEnumMemberName("zhuanzhu")]
+    Zhuanzhu,
+    [JsonStringEnumMemberName("jianren")]
+    Jianren,
+    [JsonStringEnumMemberName("fire_resist")]
+    FireResist,
+    [JsonStringEnumMemberName("frost_resist")]
+    FrostResist,
+    [JsonStringEnumMemberName("thunder_resist")]
+    ThunderResist,
+    [JsonStringEnumMemberName("wind_resist")]
+    WindResist,
+    [JsonStringEnumMemberName("water_resist")]
+    WaterResist,
+    [JsonStringEnumMemberName("earth_resist")]
+    EarthResist,
+    [JsonStringEnumMemberName("mind_resist")]
+    MindResist,
+    [JsonStringEnumMemberName("metal_resist")]
+    MetalResist,
+    [JsonStringEnumMemberName("wood_resist")]
+    WoodResist,
+    [JsonStringEnumMemberName("star_resist")]
+    StarResist,
+    [JsonStringEnumMemberName("shadow_resist")]
+    ShadowResist,
+}

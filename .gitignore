@@ -1,0 +1,25 @@
+# .NET / Visual Studio / Rider / VS Code
+bin/
+obj/
+TestResults/
+publish/
+artifacts/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+.vs/
+.idea/
+.vscode/
+
+# Build & coverage caches
+*.coverage
+*.coveragexml
+*.trx
+*.log
+*.tmp
+
+# OS artifacts
+.DS_Store
+Thumbs.db
+desktop.ini

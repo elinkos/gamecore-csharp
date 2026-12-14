@@ -1,0 +1,13 @@
+[
+  {
+    "id": "sample_world_npc",
+    "minNpcLevel": 0,
+    "mapId": "sample_map",
+    "playerParticipants": [
+      { "position": { "x": 2, "y": 1 }, "team": 1, "facing": 1, "partyIndex": 0 }
+    ],
+    "enemies": [
+      { "position": { "x": 8, "y": 1 }, "team": 2, "facing": 0, "tier": 0, "nameFormat": "{npcName}" }
+    ]
+  }
+]

@@ -1,0 +1,21 @@
+{
+  "format": "world_events.v1",
+  "version": 1,
+  "source": "sample",
+  "events": [
+    {
+      "id": "sample_event",
+      "sourceId": "sample_001",
+      "name": "Sample Event",
+      "description": "A sample world event.",
+      "postDescription": "The sample event has ended.",
+      "trigger": "on_travel",
+      "category": "sample",
+      "effects": {
+        "lifeAttributes": {
+          "MNY": -1
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,22 @@
+[
+  {
+    "id": "sample_life",
+    "description": "Sample event effect profile.",
+    "rules": [
+      {
+        "source": "MNY",
+        "actions": [
+          { "type": "life_attribute", "targetId": "MNY" },
+          { "type": "silver", "clampSpendToAvailable": true }
+        ]
+      },
+      {
+        "source": "SPR",
+        "actions": [
+          { "type": "life_attribute", "targetId": "SPR" },
+          { "type": "favorability" }
+        ]
+      }
+    ]
+  }
+]

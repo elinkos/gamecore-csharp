@@ -1,0 +1,19 @@
+[
+  {
+    "id": "sample_room",
+    "name": "Sample Room",
+    "description": "A quiet test room.",
+    "exits": [],
+    "interactables": [
+      {
+        "id": "sample_location",
+        "name": "Camp Entrance",
+        "command": "talk",
+        "flow": {
+          "type": "shop",
+          "targetId": "sample_shop"
+        }
+      }
+    ]
+  }
+]

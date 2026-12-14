@@ -1,0 +1,21 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Game.Core.Model;
+using Game.Core.Persistence;
+
+namespace Game.Core.Serialization;
+
+[JsonSourceGenerationOptions(
+    PropertyNameCaseInsensitive = true,
+    ReadCommentHandling = JsonCommentHandling.Skip,
+    UseStringEnumConverter = true)]
+[JsonSerializable(typeof(GameConfig))]
+[JsonSerializable(typeof(ContentPackageIdentity))]
+[JsonSerializable(typeof(GameExtensionStateRecord))]
+[JsonSerializable(typeof(SaveGame))]
+[JsonSerializable(typeof(GameProfileRecord))]
+[JsonSerializable(typeof(GameProfile))]
+public partial class GameCoreJsonContext : JsonSerializerContext
+{
+    public static GameCoreJsonContext PortableDefault { get; } = new(GameJson.CreateOptionsWithoutResolver());
+}

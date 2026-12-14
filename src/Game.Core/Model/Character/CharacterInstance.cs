@@ -1,0 +1,516 @@
+using Game.Core.Affix;
+using Game.Core.Cultivation;
+using Game.Core.Definitions;
+using Game.Core.Definitions.Skills;
+using Game.Core.Model.Skills;
+
+namespace Game.Core.Model.Character;
+
+public sealed class CharacterInstance
+{
+    public required string Id { get; init; }
+    public required CharacterDefinition Definition { get; init; }
+    public required string Name { get; set; }
+    public string? Portrait { get; set; }
+    public string? Model { get; set; }
+    public string? GrowTemplateId { get; set; }
+
+    public int Level { get; private set; } = 1;
+    public int Experience { get; private set; }
+    public int UnspentStatPoints { get; private set; }
+    private int? _currentHp;
+    private int? _currentMp;
+
+    public int MaxHp => ResolveResourceCap(StatType.MaxHp, 1);
+    public int MaxMp => ResolveResourceCap(StatType.MaxMp, 0);
+    public int CurrentHp => Math.Clamp(_currentHp ?? MaxHp, 0, MaxHp);
+    public int CurrentMp => Math.Clamp(_currentMp ?? MaxMp, 0, MaxMp);
+
+    public CharacterAffixSnapshot Snapshot { get; private set; } = CharacterAffixSnapshot.Empty;
+    public IReadOnlySet<TalentDefinition> EffectiveTalents => Snapshot.EffectiveTalents;
+    public IReadOnlySet<TraitId> Traits => Snapshot.Traits;
+    public string? ResolvedModelId => Snapshot.ResolvedModelId;
+    public IReadOnlyDictionary<HookTiming, IReadOnlyList<HookAffix>> HooksByTiming => Snapshot.HooksByTiming;
+
+    public Dictionary<StatType, int> BaseStats { get; } = new();
+    public List<TalentDefinition> UnlockedTalents { get; } = [];
+    public List<SpecialSkillInstance> SpecialSkills { get; } = [];
+    public List<ExternalSkillInstance> ExternalSkills { get; } = [];
+    public List<InternalSkillInstance> InternalSkills { get; } = [];
+    public string? EquippedInternalSkillId { get; private set; }
+    public Dictionary<EquipmentSlotType, EquipmentInstance> EquippedItems { get; } = [];
+
+    /// <summary>角色各修炼路线的状态，key为路线ID，如"tong"。</summary>
+    public Dictionary<string, CharacterCultivationState> CultivationStates { get; } = [];
+
+    /// <summary>
+    /// 上次计算的角色修炼属性加成缓存。key=StatType, value=加成量。
+    /// 在突破成功后由 CultivationService 更新，被 RebuildSnapshot 纳入快照。
+    /// </summary>
+    public IReadOnlyDictionary<StatType, double> CachedCultivationBonuses { get; set; } = new Dictionary<StatType, double>();
+
+    /// <summary>
+    /// 主修炼路线的战斗被动加成 affix 缓存（含百分比）。由 CultivationService 更新，被 RebuildSnapshot 纳入快照。
+    /// </summary>
+    public IReadOnlyList<AffixDefinition> CachedPathPassiveAffixes { get; set; } = [];
+
+    /// <summary>角色心魔状态（0–100，入魔标记）。</summary>
+    public CharacterHeartDemonState HeartDemonState { get; set; } = new CharacterHeartDemonState();
+
+    public void GrantExperience(int experience)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(experience);
+        Experience += experience;
+    }
+
+    public void GrantStatPoints(int points)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(points);
+        UnspentStatPoints = checked(UnspentStatPoints + points);
+    }
+
+    public void SetUnspentStatPoints(int points)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(points);
+        UnspentStatPoints = points;
+    }
+
+    public void SetLevel(int level)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(level, 1);
+        Level = level;
+    }
+
+    public void AllocateStat(StatType statType, int points)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(points);
+
+        if (UnspentStatPoints < points)
+        {
+            throw new InvalidOperationException("Not enough unspent stat points.");
+        }
+
+        AddBaseStat(statType, points);
+        UnspentStatPoints -= points;
+    }
+
+    public void AddBaseStat(StatType statType, int delta)
+    {
+        var value = checked(BaseStats.GetValueOrDefault(statType) + delta);
+        if (value < 0)
+        {
+            throw new InvalidOperationException($"Base stat '{statType}' cannot be less than zero.");
+        }
+
+        if (value == 0)
+        {
+            BaseStats.Remove(statType);
+            return;
+        }
+
+        BaseStats[statType] = value;
+    }
+
+    public void SetCurrentResources(int hp, int mp)
+    {
+        SetCurrentHp(hp);
+        SetCurrentMp(mp);
+    }
+
+    public void SetCurrentHp(int hp)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(hp);
+        _currentHp = Math.Clamp(hp, 0, MaxHp);
+    }
+
+    public void SetCurrentMp(int mp)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(mp);
+        _currentMp = Math.Clamp(mp, 0, MaxMp);
+    }
+
+    public int RestoreHp(int amount)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(amount);
+        var before = CurrentHp;
+        _currentHp = Math.Min(MaxHp, before + amount);
+        return CurrentHp - before;
+    }
+
+    public int RestoreMp(int amount)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(amount);
+        var before = CurrentMp;
+        _currentMp = Math.Min(MaxMp, before + amount);
+        return CurrentMp - before;
+    }
+
+    public void RefillResources()
+    {
+        _currentHp = MaxHp;
+        _currentMp = MaxMp;
+    }
+
+    public void SetExternalSkillState(ExternalSkillDefinition definition, int level, int exp, bool active, int? maxLevel = null, int proficiency = 0)
+    {
+        ArgumentNullException.ThrowIfNull(definition);
+        var skill = SkillListMutation.Find(ExternalSkills, definition.Id);
+        if (skill is null)
+        {
+            ExternalSkills.Add(CreateExternalSkill(definition, level, exp, active, maxLevel, proficiency));
+        }
+        else
+        {
+            skill.SetState(level, exp, active, maxLevel, proficiency);
+        }
+
+        RebuildSnapshot();
+    }
+
+    public SkillLevelChange<ExternalSkillInstance> UpgradeExternalSkillLevel(
+        ExternalSkillDefinition definition,
+        int levels,
+        int? maxLevel = null)
+    {
+        ArgumentNullException.ThrowIfNull(definition);
+        var skill = SkillListMutation.Find(ExternalSkills, definition.Id);
+        if (skill is null)
+        {
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(levels);
+            var effectiveMaxLevel = maxLevel ?? SkillInstance.DefaultMaxLevel;
+            var createdLevel = Math.Min(levels, effectiveMaxLevel);
+            skill = CreateExternalSkill(definition, createdLevel, 0, true, effectiveMaxLevel);
+            ExternalSkills.Add(skill);
+            RebuildSnapshot();
+            return new SkillLevelChange<ExternalSkillInstance>(skill, 0, createdLevel, true);
+        }
+
+        var change = skill.UpgradeLevel(levels);
+        if (change.NewLevel != change.OldLevel)
+        {
+            RebuildSnapshot();
+        }
+
+        return change;
+    }
+
+    public bool SetExternalSkillActive(string skillId, bool isActive)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(skillId);
+
+        return SkillListMutation.GetRequired(ExternalSkills, skillId, "External skill").SetActive(isActive);
+    }
+
+    public void LevelUpAllSkillsMaxLevel()
+    {
+        foreach (var externalSkill in ExternalSkills)
+        {
+            externalSkill.Level = externalSkill.MaxLevel;
+        }
+        foreach (var internalSkill in InternalSkills)
+        {
+            internalSkill.Level = internalSkill.MaxLevel;
+        }
+        RebuildSnapshot();
+    }
+
+    public bool RemoveExternalSkill(string skillId)
+    {
+        return SkillListMutation.Remove(ExternalSkills, skillId, beforeRemove: null, onChanged: RebuildSnapshot);
+    }
+
+    public void SetInternalSkillState(InternalSkillDefinition definition, int level, int exp, int? maxLevel = null, int proficiency = 0)
+    {
+        ArgumentNullException.ThrowIfNull(definition);
+        var skill = SkillListMutation.Find(InternalSkills, definition.Id);
+        if (skill is null)
+        {
+            InternalSkills.Add(CreateInternalSkill(definition, level, exp, maxLevel, proficiency));
+        }
+        else
+        {
+            skill.SetState(level, exp, maxLevel, proficiency);
+        }
+
+        RebuildSnapshot();
+    }
+
+    public SkillLevelChange<InternalSkillInstance> UpgradeInternalSkillLevel(
+        InternalSkillDefinition definition,
+        int levels,
+        int? maxLevel = null)
+    {
+        ArgumentNullException.ThrowIfNull(definition);
+        var skill = SkillListMutation.Find(InternalSkills, definition.Id);
+        if (skill is null)
+        {
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(levels);
+            var effectiveMaxLevel = maxLevel ?? SkillInstance.DefaultMaxLevel;
+            var createdLevel = Math.Min(levels, effectiveMaxLevel);
+            skill = CreateInternalSkill(definition, createdLevel, 0, effectiveMaxLevel);
+            InternalSkills.Add(skill);
+            RebuildSnapshot();
+            return new SkillLevelChange<InternalSkillInstance>(skill, 0, createdLevel, true);
+        }
+
+        var change = skill.UpgradeLevel(levels);
+        if (change.NewLevel != change.OldLevel)
+        {
+            RebuildSnapshot();
+        }
+
+        return change;
+    }
+
+    public bool EquipInternalSkill(string? internalSkillId)
+    {
+        if (internalSkillId is null)
+        {
+            if (EquippedInternalSkillId is null)
+            {
+                return false;
+            }
+
+            EquippedInternalSkillId = null;
+            RebuildSnapshot();
+            return true;
+        }
+
+        if (SkillListMutation.Find(InternalSkills, internalSkillId) is null)
+        {
+            throw new InvalidOperationException($"Internal skill '{internalSkillId}' is not unlocked.");
+        }
+
+        if (string.Equals(EquippedInternalSkillId, internalSkillId, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        EquippedInternalSkillId = internalSkillId;
+        RebuildSnapshot();
+        return true;
+    }
+
+    public bool RemoveInternalSkill(string skillId)
+    {
+        return SkillListMutation.Remove(InternalSkills, skillId, removedSkill =>
+        {
+            if (string.Equals(EquippedInternalSkillId, removedSkill.Id, StringComparison.Ordinal))
+            {
+                EquippedInternalSkillId = null;
+            }
+        }, RebuildSnapshot);
+    }
+
+    public int? GetExternalSkillLevel(string externalSkillId) =>
+        SkillListMutation.Find(ExternalSkills, externalSkillId)?.Level;
+
+    public int? GetInternalSkillLevel(string internalSkillId) =>
+        SkillListMutation.Find(InternalSkills, internalSkillId)?.Level;
+
+    public IReadOnlyList<FormSkillInstance> GetFormSkills() =>
+        ExternalSkills.SelectMany(skill => skill.GetFormSkills())
+            .Concat(InternalSkills.SelectMany(skill =>
+                skill.GetFormSkills()))
+            .ToList();
+
+    public bool HasTalent(string talentId) =>
+        UnlockedTalents.Any(talent => string.Equals(talent.Id, talentId, StringComparison.Ordinal));
+
+    public bool HasEffectiveTalent(string talentId) =>
+        EffectiveTalents.Any(talent => string.Equals(talent.Id, talentId, StringComparison.Ordinal));
+
+    public bool LearnTalent(TalentDefinition talent)
+    {
+        ArgumentNullException.ThrowIfNull(talent);
+        if (HasTalent(talent.Id))
+        {
+            return false;
+        }
+
+        UnlockedTalents.Add(talent);
+        RebuildSnapshot();
+        return true;
+    }
+
+    public bool RemoveTalent(string talentId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(talentId);
+
+        var index = UnlockedTalents.FindIndex(talent => string.Equals(talent.Id, talentId, StringComparison.Ordinal));
+        if (index < 0)
+        {
+            return false;
+        }
+
+        UnlockedTalents.RemoveAt(index);
+        RebuildSnapshot();
+        return true;
+    }
+
+    public bool LearnSpecialSkill(SpecialSkillDefinition definition, bool isActive = true)
+    {
+        ArgumentNullException.ThrowIfNull(definition);
+        if (SpecialSkills.Any(skill => string.Equals(skill.Definition.Id, definition.Id, StringComparison.Ordinal)))
+        {
+            return false;
+        }
+
+        SpecialSkills.Add(new SpecialSkillInstance(definition, this, isActive));
+        return true;
+    }
+
+    public bool SetSpecialSkillActive(string skillId, bool isActive)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(skillId);
+
+        return SkillListMutation.GetRequired(SpecialSkills, skillId, "Special skill").SetActive(isActive);
+    }
+
+    public bool RemoveSpecialSkill(string skillId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(skillId);
+
+        return SkillListMutation.Remove(SpecialSkills, skillId, beforeRemove: null);
+    }
+
+    public void AddEquipmentInstance(EquipmentInstance equipmentInstance)
+    {
+        if (EquippedItems.Values.Any(instance => string.Equals(instance.Id, equipmentInstance.Id, StringComparison.Ordinal)))
+        {
+            throw new InvalidOperationException($"Equipment instance '{equipmentInstance.Id}' already exists.");
+        }
+
+        if (EquippedItems.ContainsKey(equipmentInstance.Definition.SlotType))
+        {
+            throw new InvalidOperationException($"Equipment slot '{equipmentInstance.Definition.SlotType}' is already occupied.");
+        }
+
+        EquippedItems[equipmentInstance.Definition.SlotType] = equipmentInstance;
+    }
+
+    public EquipmentInstance RemoveEquipment(EquipmentSlotType slotType)
+    {
+        if (!EquippedItems.Remove(slotType, out var equipment))
+        {
+            throw new InvalidOperationException($"Equipment slot '{slotType}' is empty.");
+        }
+
+        return equipment;
+    }
+
+    public EquipmentInstance? GetEquipment(EquipmentSlotType slotType) =>
+        EquippedItems.GetValueOrDefault(slotType);
+
+    public IReadOnlyList<ExternalSkillInstance> GetExternalSkills() => ExternalSkills;
+
+    public IReadOnlyList<InternalSkillInstance> GetInternalSkills() => InternalSkills;
+
+    public IReadOnlyList<SpecialSkillInstance> GetSpecialSkills() => SpecialSkills;
+
+
+    public void RebuildSnapshot()
+    {
+        var affixes = CollectActiveAffixes();
+
+        // 将修炼境界的属性加成与主路线被动作为合成 affix 注入
+        if (CachedCultivationBonuses.Count > 0 || CachedPathPassiveAffixes.Count > 0)
+        {
+            var extraAffixes = new List<AffixDefinition>(
+                affixes.Count + CachedCultivationBonuses.Count + CachedPathPassiveAffixes.Count);
+            extraAffixes.AddRange(affixes);
+            foreach (var (stat, value) in CachedCultivationBonuses)
+            {
+                extraAffixes.Add(new StatModifierAffix(stat, ModifierValue.Add(value)));
+            }
+            extraAffixes.AddRange(CachedPathPassiveAffixes);
+            affixes = extraAffixes;
+        }
+
+        var resolvedAffixSet = AffixResolver.Resolve(affixes, UnlockedTalents);
+        Snapshot = SnapshotBuilder.Build(resolvedAffixSet);
+    }
+
+    private IReadOnlyList<AffixDefinition> CollectActiveAffixes()
+    {
+        var affixes = new List<AffixDefinition>();
+
+        foreach (var equipment in EquippedItems.Values)
+        {
+            affixes.AddRange(AffixResolver.ResolveProviderAffixes(equipment, ProviderKind.Equipment));
+        }
+
+        // talent's affixes move to TalentResolver
+
+        foreach (var skill in ExternalSkills)
+        {
+            affixes.AddRange(AffixResolver.ResolveSkillAffixes(
+                skill.Definition.Affixes,
+                skill.Level,
+                false,
+                ProviderKind.ExternalSkill,
+                skill.Definition.Id));
+        }
+
+        foreach (var skill in InternalSkills)
+        {
+            affixes.AddRange(AffixResolver.ResolveSkillAffixes(
+                skill.Definition.Affixes,
+                skill.Level,
+                skill.IsEquipped,
+                ProviderKind.InternalSkill,
+                skill.Definition.Id));
+        }
+
+        return affixes;
+    }
+
+
+    public IReadOnlyDictionary<StatType, int> GetBaseStats() =>
+        Enum.GetValues<StatType>()
+            .ToDictionary(stat => stat, GetBaseStat, EqualityComparer<StatType>.Default);
+
+    public int GetBaseStat(StatType statType) => BaseStats.GetValueOrDefault(statType);
+    public double GetStat(StatType statType) =>
+        GetBucket(Snapshot.StatModifierBuckets, statType).Evaluate(GetBaseStat(statType));
+
+    public double GetSkillBonusValue(string skillId, double baseValue = 0) =>
+        GetBucket(Snapshot.SkillModifierBuckets, skillId).Evaluate(baseValue);
+
+    public double GetWeaponBonusValue(WeaponType weaponType, double baseValue) =>
+        GetBucket(Snapshot.WeaponModifierBuckets, weaponType).Evaluate(baseValue);
+
+    public double GetLegendChanceValue(string skillId, double baseValue) =>
+        GetBucket(Snapshot.LegendChanceModifierBuckets, skillId).Evaluate(baseValue);
+
+    public IReadOnlyList<HookAffix> GetHooks(HookTiming timing) =>
+        Snapshot.HooksByTiming.TryGetValue(timing, out var hooks) ? hooks : Array.Empty<HookAffix>();
+
+    private static ModifierBucket GetBucket<TKey>(IReadOnlyDictionary<TKey, ModifierBucket> buckets, TKey key)
+        where TKey : notnull =>
+        buckets.TryGetValue(key, out var bucket) ? bucket : ModifierBucket.Empty;
+
+    private int ResolveResourceCap(StatType statType, int fallback)
+    {
+        var value = (int)Math.Round(GetStat(statType), MidpointRounding.AwayFromZero);
+        return Math.Max(fallback, value);
+    }
+
+    private ExternalSkillInstance CreateExternalSkill(ExternalSkillDefinition definition, int level, int exp, bool canUseInBattle, int? maxLevel = null, int proficiency = 0) =>
+        new(definition, this, canUseInBattle)
+        {
+            MaxLevel = maxLevel ?? SkillInstance.DefaultMaxLevel,
+            Level = level,
+            Exp = exp,
+            Proficiency = proficiency,
+        };
+
+    private InternalSkillInstance CreateInternalSkill(InternalSkillDefinition definition, int level, int exp, int? maxLevel = null, int proficiency = 0) =>
+        new(definition, this)
+        {
+            MaxLevel = maxLevel ?? SkillInstance.DefaultMaxLevel,
+            Level = level,
+            Exp = exp,
+            Proficiency = proficiency,
+        };
+}

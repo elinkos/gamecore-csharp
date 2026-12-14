@@ -1,0 +1,172 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://zhaoye.local/schema/zhaoye-art-manifest.schema.json",
+  "title": "Zhaoye Art Manifest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["manifestVersion", "styleProfile", "characterConsistencyProfiles", "assets"],
+  "properties": {
+    "$schema": { "const": "../../../docs/schema/zhaoye-art-manifest.schema.json" },
+    "manifestVersion": { "type": "string", "pattern": "^[1-9][0-9]*\\.[0-9]+\\.[0-9]+$" },
+    "styleProfile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "version", "specPath", "colorSpace", "bitDepth", "format"],
+      "properties": {
+        "id": { "const": "zhaoye_dark_xianwu" },
+        "version": { "type": "integer", "minimum": 1 },
+        "specPath": { "const": "docs/zhaoye-art-production-spec.md" },
+        "colorSpace": { "const": "srgb" },
+        "bitDepth": { "const": 8 },
+        "format": { "const": "png" }
+      }
+    },
+    "characterConsistencyProfiles": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/consistencyProfile" }
+    },
+    "assets": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/asset" }
+    }
+  },
+  "x-typeContracts": {
+    "character_master_reference": { "width": 3072, "height": 2048, "alphaMode": "opaque" },
+    "portrait": { "width": 768, "height": 1024, "alphaMode": "opaque" },
+    "dialogue_bust": { "width": 1024, "height": 1536, "alphaMode": "straight" },
+    "story_cg": { "width": 1920, "height": 1080, "alphaMode": "opaque" },
+    "story_background": { "width": 1080, "height": 1920, "alphaMode": "opaque" },
+    "battle_background": { "width": 1920, "height": 1080, "alphaMode": "opaque" },
+    "icon_skill": { "width": 256, "height": 256, "alphaMode": "straight" },
+    "icon_item": { "width": 256, "height": 256, "alphaMode": "straight" },
+    "ui_panel_nine_slice": { "width": 1024, "height": 1024, "alphaMode": "straight" },
+    "ui_button_nine_slice": { "width": 512, "height": 192, "alphaMode": "straight" },
+    "ui_dialogue_nine_slice": { "width": 1536, "height": 512, "alphaMode": "straight" },
+    "qi_armament": { "width": 768, "height": 768, "alphaMode": "straight" },
+    "qi_relic": { "width": 512, "height": 512, "alphaMode": "straight" },
+    "qi_spirit": { "width": 512, "height": 512, "alphaMode": "straight" },
+    "impact_mark": { "width": 512, "height": 512, "alphaMode": "straight" },
+    "paper_doll_part": { "width": 256, "height": 320, "alphaMode": "straight" },
+    "combat_idle": { "width": 2048, "height": 320, "alphaMode": "straight", "animation": { "frameWidth": 256, "frameHeight": 320, "frameCount": 8, "columns": 8, "rows": 1, "fps": 8, "pivotX": 128, "pivotY": 300, "impactFrame": null, "blend": "alpha", "loop": true } },
+    "combat_move": { "width": 2048, "height": 320, "alphaMode": "straight", "animation": { "frameWidth": 256, "frameHeight": 320, "frameCount": 8, "columns": 8, "rows": 1, "fps": 12, "pivotX": 128, "pivotY": 300, "impactFrame": null, "blend": "alpha", "loop": true } },
+    "combat_attack": { "width": 2048, "height": 320, "alphaMode": "straight", "animation": { "frameWidth": 256, "frameHeight": 320, "frameCount": 8, "columns": 8, "rows": 1, "fps": 12, "pivotX": 128, "pivotY": 300, "impactFrame": 5, "blend": "alpha", "loop": false } },
+    "combat_hit": { "width": 1024, "height": 320, "alphaMode": "straight", "animation": { "frameWidth": 256, "frameHeight": 320, "frameCount": 4, "columns": 4, "rows": 1, "fps": 12, "pivotX": 128, "pivotY": 300, "impactFrame": null, "blend": "alpha", "loop": false } },
+    "combat_cast": { "width": 2048, "height": 320, "alphaMode": "straight", "animation": { "frameWidth": 256, "frameHeight": 320, "frameCount": 8, "columns": 8, "rows": 1, "fps": 12, "pivotX": 128, "pivotY": 300, "impactFrame": null, "blend": "alpha", "loop": false } },
+    "combat_death": { "width": 2048, "height": 320, "alphaMode": "straight", "animation": { "frameWidth": 256, "frameHeight": 320, "frameCount": 8, "columns": 8, "rows": 1, "fps": 10, "pivotX": 128, "pivotY": 300, "impactFrame": null, "blend": "alpha", "loop": false } },
+    "skill_fx": { "width": 1536, "height": 1536, "alphaMode": "straight", "animation": { "frameWidth": 384, "frameHeight": 384, "frameCount": 16, "columns": 4, "rows": 4, "fps": 16, "pivotX": 192, "pivotY": 192, "impactFrame": 8, "blend": null, "loop": false } }
+  },
+  "$defs": {
+    "semanticId": { "type": "string", "pattern": "^[a-z0-9]+(?:_[a-z0-9]+)*(?:\\.[a-z0-9]+(?:_[a-z0-9]+)*)+$" },
+    "review": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "reviewer", "reviewedAtUtc", "notes"],
+      "properties": {
+        "status": { "enum": ["pending", "approved", "rejected"] },
+        "reviewer": { "type": ["string", "null"] },
+        "reviewedAtUtc": { "type": ["string", "null"], "format": "date-time" },
+        "notes": { "type": "string" }
+      }
+    },
+    "consistencyProfile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "characterId", "version", "masterReferenceAssetId", "status", "lockedTraits"],
+      "properties": {
+        "id": { "$ref": "#/$defs/semanticId" },
+        "characterId": { "type": "string", "pattern": "^[a-z0-9]+(?:_[a-z0-9]+)*$" },
+        "version": { "type": "integer", "minimum": 1 },
+        "masterReferenceAssetId": { "type": ["string", "null"] },
+        "status": { "enum": ["pending", "approved", "retired"] },
+        "lockedTraits": {
+          "type": "object",
+          "additionalProperties": { "type": "string", "minLength": 1 },
+          "minProperties": 1
+        }
+      }
+    },
+    "animation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["frameWidth", "frameHeight", "frameCount", "columns", "rows", "fps", "order", "pivot", "impactFrame", "blend", "loop"],
+      "properties": {
+        "frameWidth": { "type": "integer", "minimum": 1 },
+        "frameHeight": { "type": "integer", "minimum": 1 },
+        "frameCount": { "type": "integer", "minimum": 1 },
+        "columns": { "type": "integer", "minimum": 1 },
+        "rows": { "type": "integer", "minimum": 1 },
+        "fps": { "type": "number", "exclusiveMinimum": 0 },
+        "order": { "const": "row_major" },
+        "pivot": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["x", "y"],
+          "properties": { "x": { "type": "integer" }, "y": { "type": "integer" } }
+        },
+        "impactFrame": { "type": ["integer", "null"], "minimum": 0 },
+        "blend": { "enum": ["alpha", "additive"] },
+        "loop": { "type": "boolean" }
+      }
+    },
+    "point": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["x", "y"],
+      "properties": {
+        "x": { "type": "integer", "minimum": 0 },
+        "y": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "qiAnchors": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["gripAnchor", "forwardAnchor", "contactAnchor"],
+      "properties": {
+        "gripAnchor": { "$ref": "#/$defs/point" },
+        "forwardAnchor": { "$ref": "#/$defs/point" },
+        "contactAnchor": { "$ref": "#/$defs/point" }
+      }
+    },
+    "provenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "producer", "tool", "model", "sourceReference", "promptId"],
+      "properties": {
+        "kind": { "enum": ["generated", "commissioned", "internal", "converted", "legacy_unknown"] },
+        "producer": { "type": "string", "minLength": 1 },
+        "tool": { "type": ["string", "null"] },
+        "model": { "type": ["string", "null"] },
+        "sourceReference": { "type": ["string", "null"] },
+        "promptId": { "type": ["string", "null"] }
+      }
+    },
+    "asset": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "assetVersion", "type", "path", "width", "height", "alphaMode", "colorSpace", "sha256", "status", "visualReview", "consistencyProfileId", "animation", "provenance"],
+      "properties": {
+        "id": { "$ref": "#/$defs/semanticId" },
+        "assetVersion": { "type": "integer", "minimum": 1 },
+        "type": { "enum": ["character_master_reference", "portrait", "dialogue_bust", "story_cg", "story_background", "battle_background", "qi_armament", "qi_relic", "qi_spirit", "impact_mark", "combat_idle", "combat_move", "combat_attack", "combat_hit", "combat_cast", "combat_death", "paper_doll_part", "skill_fx", "icon_skill", "icon_item", "ui_panel_nine_slice", "ui_button_nine_slice", "ui_dialogue_nine_slice"] },
+        "path": { "type": "string", "pattern": "^(?:[a-z0-9]+(?:_[a-z0-9]+)*/)*[a-z0-9]+(?:_[a-z0-9]+)*\\.png$" },
+        "width": { "type": "integer", "minimum": 1 },
+        "height": { "type": "integer", "minimum": 1 },
+        "alphaMode": { "enum": ["opaque", "straight"] },
+        "colorSpace": { "const": "srgb" },
+        "sha256": { "type": ["string", "null"], "pattern": "^[a-f0-9]{64}$" },
+        "status": { "enum": ["candidate", "generated", "approved", "legacy_noncompliant", "rejected"] },
+        "visualReview": { "$ref": "#/$defs/review" },
+        "consistencyProfileId": { "type": ["string", "null"] },
+        "animation": { "oneOf": [{ "$ref": "#/$defs/animation" }, { "type": "null" }] },
+        "qiAnchors": { "oneOf": [{ "$ref": "#/$defs/qiAnchors" }, { "type": "null" }] },
+        "provenance": { "$ref": "#/$defs/provenance" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "type": { "const": "qi_armament" } }, "required": ["type"] },
+          "then": { "required": ["qiAnchors"] }
+        }
+      ]
+    }
+  }
+}

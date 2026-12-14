@@ -1,0 +1,33 @@
+{
+  "activeWorldview": "sample",
+  "worldviews": {
+    "sample": {
+      "id": "sample",
+      "name": "Sample Worldview",
+      "genre": "Test",
+      "features": [
+        "jyx_core"
+      ],
+      "description": "Sample worldview for loader tests.",
+      "newbieVillage": "Sample Village",
+      "guideNpc": "Guide",
+      "guideNpcTitle": "Guide",
+      "powerTerm": "Power",
+      "cultivationTerm": "Cultivation",
+      "realmTerm": "Realm",
+      "worldData": {
+        "directory": "world",
+        "zones": "zones.json",
+        "npcs": "npcs.json",
+        "events": "events.json"
+      },
+      "terms": {
+        "currency": "sample_coin",
+        "world": "sample_world"
+      },
+      "settings": {
+        "eventEffectProfile": "sample_life"
+      }
+    }
+  }
+}

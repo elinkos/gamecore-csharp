@@ -1,0 +1,19 @@
+[
+  {
+    "id": "sample_spirit_seed",
+    "name": "Sample Spirit Seed",
+    "description": "Sample opening talent for content loader tests.",
+    "grade": 1,
+    "weight": 1,
+    "attributeChanges": {
+      "sample": 1
+    },
+    "bonusStatPoints": 1,
+    "storyFlags": [
+      "sample_life_talent"
+    ],
+    "tags": [
+      "sample"
+    ]
+  }
+]

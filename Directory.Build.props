@@ -1,0 +1,8 @@
+<Project>
+  <PropertyGroup>
+    <!-- Keep MSBuild/NuGet version values valid even when the shell exports Version. -->
+    <Version>0.1.0</Version>
+    <VersionPrefix>0.1.0</VersionPrefix>
+    <VersionSuffix></VersionSuffix>
+  </PropertyGroup>
+</Project>

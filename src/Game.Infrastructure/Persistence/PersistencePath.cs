@@ -1,0 +1,52 @@
+using System.Linq;
+
+namespace Game.Infrastructure.Persistence;
+
+internal static class PersistencePath
+{
+    public static string NormalizeRelativePath(string logicalPath, string paramName = "logicalPath")
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(logicalPath, paramName);
+
+        var trimmed = logicalPath.Trim();
+        var normalized = trimmed.Replace('\\', '/');
+        var isDriveRelative = normalized.Length >= 2 && char.IsLetter(normalized[0]) && normalized[1] == ':';
+        if (Path.IsPathRooted(trimmed) ||
+            Path.IsPathRooted(normalized) ||
+            normalized.StartsWith('/') ||
+            isDriveRelative)
+        {
+            throw new ArgumentException(
+                $"Logical path '{logicalPath}' must be relative and must not escape the user directory.",
+                paramName);
+        }
+
+        var segments = normalized.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (segments.Length == 0 || segments.Any(static segment => segment == ".."))
+        {
+            throw new ArgumentException(
+                $"Logical path '{logicalPath}' must be relative and must not escape the user directory.",
+                paramName);
+        }
+
+        var canonical = new List<string>(segments.Length);
+        foreach (var segment in segments)
+        {
+            if (segment == ".")
+            {
+                continue;
+            }
+
+            canonical.Add(segment);
+        }
+
+        if (canonical.Count == 0)
+        {
+            throw new ArgumentException(
+                $"Logical path '{logicalPath}' must point to a file inside the user directory.",
+                paramName);
+        }
+
+        return string.Join('/', canonical);
+    }
+}

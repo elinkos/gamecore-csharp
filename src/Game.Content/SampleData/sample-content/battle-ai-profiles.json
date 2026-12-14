@@ -1,0 +1,23 @@
+[
+  {
+    "id": "default",
+    "name": "Default"
+  },
+  {
+    "id": "sample_cautious",
+    "name": "Sample Cautious",
+    "scoreWeights": {
+      "enemyDamage": 0.8,
+      "allyDamage": -2.0,
+      "enemyKill": 4000.0,
+      "allyKill": -12000.0,
+      "extraEnemyHit": 200.0,
+      "restRecovery": 1.5,
+      "restWhenLowHp": 2500.0,
+      "restWhenHealthy": -300.0,
+      "lowHpDistance": 200.0,
+      "healthyDistance": -10.0,
+      "lowHpThreshold": 0.45
+    }
+  }
+]
