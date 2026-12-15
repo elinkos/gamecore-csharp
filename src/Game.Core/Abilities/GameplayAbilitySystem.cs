@@ -1,3 +1,4 @@
+using Game.Core;
 using Game.Core.Model;
 using Game.Core.Runtime;
 using Game.Core.Serialization;
@@ -109,6 +110,13 @@ public sealed record AbilityCueEvent(
     string Trigger,
     IReadOnlyList<string> TargetIds);
 
+public sealed record AbilityPeriodicAppliedEvent(
+    string EffectId,
+    string AttributeId,
+    double AppliedDelta,
+    double NewBaseValue,
+    int Stacks);
+
 public sealed record AbilityCooldownRecord(string AbilityId, int RemainingTicks);
 
 public sealed record AbilityChargeRecord(string AbilityId, int RemainingCharges, int RechargeRemainingTicks);
@@ -145,21 +153,36 @@ public sealed class GameplayAbilitySystem
     public const string ExecutionConfirmedEventTopic = "ability.execution_confirmed";
     public const string EndedEventTopic = "ability.ended";
     public const string CueEventTopic = "ability.cue";
+    public const string PeriodicAppliedEventTopic = "ability.periodic_applied";
 
-    private readonly Dictionary<string, GameplayAbilityDefinition> _catalog = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, CatalogEntry> _catalog = new(StringComparer.Ordinal);
     private readonly Dictionary<string, AttributeSlot> _attributes = new(StringComparer.Ordinal);
     private readonly Dictionary<string, int> _cooldowns = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ChargeState> _charges = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ActiveInstance> _active = new(StringComparer.Ordinal);
     private readonly HashSet<string> _looseTags = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, int> _looseTagCounts = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, int> _activeOwnedTagCounts = new(StringComparer.Ordinal);
 
-    // 复用临时缓冲，保证 AdvanceTicks 与 CancelByAnyTag 在稳态热路径下零堆分配
+    // 复用临时缓冲，保证热路径在稳态下零堆分配
     private readonly List<string> _scratchKeys = new(16);
     private readonly List<string> _scratchExpired = new(16);
+    private readonly List<string> _scratchTags = new(8);
 
     private readonly StatusEffectContainer? _explicitStatusEffects;
     private ModularRuntimeContext? _runtimeContext;
     private long _nextInstanceSeq = 1;
+
+    private sealed class CatalogEntry
+    {
+        public required GameplayAbilityDefinition Definition { get; init; }
+        public required HashSet<string> ExpandedTagSet { get; init; }
+        public required IReadOnlyList<string> ExpandedOwnedTags { get; init; }
+        public required string[] BlockTags { get; init; }
+        public required string[] CancelTags { get; init; }
+        public required string[] ActivationBlockedTags { get; init; }
+        public required string[] ActivationRequiredTags { get; init; }
+    }
 
     private sealed class AttributeSlot
     {
@@ -178,7 +201,8 @@ public sealed class GameplayAbilitySystem
 
     private sealed class ActiveInstance
     {
-        public required GameplayAbilityDefinition Definition { get; init; }
+        public required CatalogEntry Entry { get; init; }
+        public GameplayAbilityDefinition Definition => Entry.Definition;
         public required long InstanceSeq { get; init; }
         public required IReadOnlyList<string> TargetIds { get; init; }
         public AbilityPhase Phase { get; set; }
@@ -193,6 +217,10 @@ public sealed class GameplayAbilitySystem
     {
         ArgumentNullException.ThrowIfNull(definitions);
         _explicitStatusEffects = statusEffects;
+        if (_explicitStatusEffects is not null)
+        {
+            _explicitStatusEffects.PeriodicTriggered += HandlePeriodicTrigger;
+        }
 
         if (attributes is not null)
         {
@@ -231,7 +259,17 @@ public sealed class GameplayAbilitySystem
             }
 
             var normalized = def with { Id = id };
-            _catalog[id] = normalized;
+            var expandedTags = GameplayTagUtility.ExpandTagList(normalized.Tags);
+            _catalog[id] = new CatalogEntry
+            {
+                Definition = normalized,
+                ExpandedTagSet = new HashSet<string>(expandedTags, StringComparer.Ordinal),
+                ExpandedOwnedTags = GameplayTagUtility.ExpandTagList(normalized.ActivationOwnedTags),
+                BlockTags = NormalizeTagFilter(normalized.BlockAbilitiesWithTags),
+                CancelTags = NormalizeTagFilter(normalized.CancelAbilitiesWithTags),
+                ActivationBlockedTags = NormalizeTagFilter(normalized.ActivationBlockedTags),
+                ActivationRequiredTags = NormalizeTagFilter(normalized.ActivationRequiredTags),
+            };
             if (normalized.MaxCharges > 0)
             {
                 _charges[id] = new ChargeState
@@ -245,7 +283,32 @@ public sealed class GameplayAbilitySystem
 
     public int ActiveAbilityCount => _active.Count;
 
+    internal bool HasExplicitStatusEffects => _explicitStatusEffects is not null;
+
     internal void BindContext(ModularRuntimeContext context) => _runtimeContext = context;
+
+    /// <summary>响应状态效果系统的周期触发（DoT / HoT），按属性上下限调整基础值并发布事件。</summary>
+    public void HandlePeriodicTrigger(StatusEffectPeriodicTrigger trigger)
+    {
+        ArgumentNullException.ThrowIfNull(trigger);
+        if (string.IsNullOrWhiteSpace(trigger.AttributeId))
+        {
+            return;
+        }
+
+        var attrKey = trigger.AttributeId.Trim();
+        if (!_attributes.ContainsKey(attrKey))
+        {
+            return;
+        }
+
+        var before = GetAttributeBase(attrKey);
+        var next = ModifyAttributeBase(attrKey, trigger.TotalDelta);
+        var applied = next - before;
+        PublishEvent(
+            PeriodicAppliedEventTopic,
+            new AbilityPeriodicAppliedEvent(trigger.EffectId, attrKey, applied, next, trigger.Stacks));
+    }
 
     public double GetAttributeBase(string attributeId)
     {
@@ -306,30 +369,36 @@ public sealed class GameplayAbilitySystem
     public bool AddLooseTag(string tag)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(tag);
-        return _looseTags.Add(tag.Trim());
+        return AddLooseTagNormalized(tag.Trim());
     }
 
     public bool RemoveLooseTag(string tag)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(tag);
-        return _looseTags.Remove(tag.Trim());
+        var key = tag.Trim();
+        if (!_looseTags.Remove(key))
+        {
+            return false;
+        }
+
+        _scratchTags.Clear();
+        GameplayTagUtility.ExpandSingleTag(key, _scratchTags);
+        GameplayTagUtility.DecrementTagCounts(_looseTagCounts, _scratchTags);
+        return true;
     }
 
     public bool HasTag(string tag)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(tag);
         var key = tag.Trim();
-        if (_looseTags.Contains(key))
+        if (_looseTagCounts.TryGetValue(key, out var looseCount) && looseCount > 0)
         {
             return true;
         }
 
-        foreach (var inst in _active.Values)
+        if (_activeOwnedTagCounts.TryGetValue(key, out var activeCount) && activeCount > 0)
         {
-            if (ContainsTag(inst.Definition.ActivationOwnedTags, key))
-            {
-                return true;
-            }
+            return true;
         }
 
         var fx = ResolveStatusEffects();
@@ -369,7 +438,7 @@ public sealed class GameplayAbilitySystem
         }
 
         var key = abilityId.Trim();
-        if (!_catalog.TryGetValue(key, out var def))
+        if (!_catalog.TryGetValue(key, out var entry))
         {
             throw new KeyNotFoundException($"Unknown ability '{key}'.");
         }
@@ -379,6 +448,7 @@ public sealed class GameplayAbilitySystem
             return int.MaxValue;
         }
 
+        var def = entry.Definition;
         cs.Remaining = Math.Min(def.MaxCharges, cs.Remaining + amount);
         if (cs.Remaining >= def.MaxCharges)
         {
@@ -413,11 +483,12 @@ public sealed class GameplayAbilitySystem
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(abilityId);
         var key = abilityId.Trim();
-        if (!_catalog.TryGetValue(key, out var def))
+        if (!_catalog.TryGetValue(key, out var entry))
         {
             return new AbilityActivationResult(false, AbilityActivationRejectionReason.UnknownAbility, key);
         }
 
+        var def = entry.Definition;
         if (_active.ContainsKey(key))
         {
             return new AbilityActivationResult(false, AbilityActivationRejectionReason.AlreadyActive, key);
@@ -435,48 +506,37 @@ public sealed class GameplayAbilitySystem
             return new AbilityActivationResult(false, AbilityActivationRejectionReason.CooldownRemaining, key);
         }
 
-        if (def.Tags is not null)
+        if (entry.ExpandedTagSet.Count > 0)
         {
             foreach (var running in _active.Values)
             {
-                var blockedByRunning = running.Definition.BlockAbilitiesWithTags;
-                if (blockedByRunning is null)
+                var blockedByRunning = running.Entry.BlockTags;
+                for (var i = 0; i < blockedByRunning.Length; i++)
                 {
-                    continue;
-                }
-
-                for (var i = 0; i < def.Tags.Count; i++)
-                {
-                    var abilityTag = def.Tags[i];
-                    if (ContainsTag(blockedByRunning, abilityTag))
+                    var blockedTag = blockedByRunning[i];
+                    if (entry.ExpandedTagSet.Contains(blockedTag))
                     {
-                        return new AbilityActivationResult(false, AbilityActivationRejectionReason.BlockedByTag, abilityTag);
+                        return new AbilityActivationResult(false, AbilityActivationRejectionReason.BlockedByTag, blockedTag);
                     }
                 }
             }
         }
 
-        if (def.ActivationBlockedTags is not null)
+        for (var i = 0; i < entry.ActivationBlockedTags.Length; i++)
         {
-            for (var i = 0; i < def.ActivationBlockedTags.Count; i++)
+            var blockedTag = entry.ActivationBlockedTags[i];
+            if (HasTag(blockedTag))
             {
-                var blockedTag = def.ActivationBlockedTags[i];
-                if (!string.IsNullOrWhiteSpace(blockedTag) && HasTag(blockedTag))
-                {
-                    return new AbilityActivationResult(false, AbilityActivationRejectionReason.BlockedByTag, blockedTag.Trim());
-                }
+                return new AbilityActivationResult(false, AbilityActivationRejectionReason.BlockedByTag, blockedTag);
             }
         }
 
-        if (def.ActivationRequiredTags is not null)
+        for (var i = 0; i < entry.ActivationRequiredTags.Length; i++)
         {
-            for (var i = 0; i < def.ActivationRequiredTags.Count; i++)
+            var reqTag = entry.ActivationRequiredTags[i];
+            if (!HasTag(reqTag))
             {
-                var reqTag = def.ActivationRequiredTags[i];
-                if (!string.IsNullOrWhiteSpace(reqTag) && !HasTag(reqTag))
-                {
-                    return new AbilityActivationResult(false, AbilityActivationRejectionReason.MissingRequiredTag, reqTag.Trim());
-                }
+                return new AbilityActivationResult(false, AbilityActivationRejectionReason.MissingRequiredTag, reqTag);
             }
         }
 
@@ -505,12 +565,13 @@ public sealed class GameplayAbilitySystem
         }
 
         var key = abilityId.Trim();
-        var def = _catalog[key];
+        var entry = _catalog[key];
+        var def = entry.Definition;
         var targets = targetIds is null || targetIds.Count == 0 ? [] : targetIds.ToArray();
 
-        if (def.CancelAbilitiesWithTags is { Count: > 0 })
+        if (entry.CancelTags.Length > 0)
         {
-            CancelByAnyTag(def.CancelAbilitiesWithTags);
+            CancelByTagList(entry.CancelTags);
         }
 
         if (def.Costs is not null)
@@ -562,7 +623,7 @@ public sealed class GameplayAbilitySystem
 
         var instance = new ActiveInstance
         {
-            Definition = def,
+            Entry = entry,
             InstanceSeq = seq,
             TargetIds = targets,
             Phase = initialPhase,
@@ -570,6 +631,7 @@ public sealed class GameplayAbilitySystem
             ElapsedTicks = 0,
         };
         _active[key] = instance;
+        GameplayTagUtility.IncrementTagCounts(_activeOwnedTagCounts, entry.ExpandedOwnedTags);
 
         PublishEvent(ActivatedEventTopic, new AbilityActivatedEvent(key, seq, IsInstant: false, initialPhase, targets, def.CueId));
         PublishCue(def.CueId, key, seq, "activate", targets);
@@ -634,7 +696,7 @@ public sealed class GameplayAbilitySystem
                     continue;
                 }
 
-                var def = _catalog[pair.Key];
+                var def = _catalog[pair.Key].Definition;
                 if (def.CooldownTicks <= 0 || cs.Remaining >= def.MaxCharges)
                 {
                     cs.RechargeTicks = 0;
@@ -701,6 +763,7 @@ public sealed class GameplayAbilitySystem
                 if (!TryTransitionToNextPhase(inst))
                 {
                     _active.Remove(id);
+                    GameplayTagUtility.DecrementTagCounts(_activeOwnedTagCounts, inst.Entry.ExpandedOwnedTags);
                     completedCount++;
                     PublishEvent(EndedEventTopic, new AbilityEndedEvent(id, inst.InstanceSeq, WasCanceled: false));
                     break;
@@ -731,6 +794,7 @@ public sealed class GameplayAbilitySystem
         }
 
         _active.Remove(key);
+        GameplayTagUtility.DecrementTagCounts(_activeOwnedTagCounts, inst.Entry.ExpandedOwnedTags);
         PublishEvent(EndedEventTopic, new AbilityEndedEvent(key, inst.InstanceSeq, WasCanceled: true));
         return true;
     }
@@ -738,7 +802,9 @@ public sealed class GameplayAbilitySystem
     public int CancelByTag(string tag)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(tag);
-        return CancelByAnyTag([tag]);
+        _scratchTags.Clear();
+        _scratchTags.Add(tag.Trim());
+        return CancelByTagList(_scratchTags);
     }
 
     /// <summary>
@@ -749,10 +815,12 @@ public sealed class GameplayAbilitySystem
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(abilityId);
         var key = abilityId.Trim();
-        if (!_catalog.TryGetValue(key, out var def))
+        if (!_catalog.TryGetValue(key, out var entry))
         {
             throw new KeyNotFoundException($"Unknown ability '{key}'.");
         }
+
+        var def = entry.Definition;
 
         var activeInst = _active.TryGetValue(key, out var inst) ? inst : null;
         var seq = activeInst?.InstanceSeq ?? 0L;
@@ -817,18 +885,19 @@ public sealed class GameplayAbilitySystem
         }
 
         _looseTags.Clear();
+        _looseTagCounts.Clear();
         foreach (var tag in snapshot.LooseTags)
         {
             if (!string.IsNullOrWhiteSpace(tag))
             {
-                _looseTags.Add(tag.Trim());
+                AddLooseTagNormalized(tag.Trim());
             }
         }
 
         _cooldowns.Clear();
         foreach (var cd in snapshot.Cooldowns)
         {
-            if (_catalog.TryGetValue(cd.AbilityId, out var def) && def.MaxCharges == 0 && cd.RemainingTicks > 0)
+            if (_catalog.TryGetValue(cd.AbilityId, out var entry) && entry.Definition.MaxCharges == 0 && cd.RemainingTicks > 0)
             {
                 _cooldowns[cd.AbilityId] = cd.RemainingTicks;
             }
@@ -838,10 +907,11 @@ public sealed class GameplayAbilitySystem
         {
             foreach (var rec in snapshot.Charges)
             {
-                if (_catalog.TryGetValue(rec.AbilityId, out var def)
-                    && def.MaxCharges > 0
+                if (_catalog.TryGetValue(rec.AbilityId, out var entry)
+                    && entry.Definition.MaxCharges > 0
                     && _charges.TryGetValue(rec.AbilityId, out var cs))
                 {
+                    var def = entry.Definition;
                     cs.Remaining = Math.Clamp(rec.RemainingCharges, 0, def.MaxCharges);
                     cs.RechargeTicks = cs.Remaining < def.MaxCharges && def.CooldownTicks > 0
                         ? Math.Max(0, rec.RechargeRemainingTicks)
@@ -851,19 +921,26 @@ public sealed class GameplayAbilitySystem
         }
 
         _active.Clear();
+        _activeOwnedTagCounts.Clear();
         foreach (var act in snapshot.ActiveAbilities)
         {
-            if (_catalog.TryGetValue(act.AbilityId, out var def) && act.RemainingPhaseTicks > 0)
+            if (_catalog.TryGetValue(act.AbilityId, out var entry) && act.RemainingPhaseTicks > 0)
             {
+                if (_active.TryGetValue(act.AbilityId, out var prev))
+                {
+                    GameplayTagUtility.DecrementTagCounts(_activeOwnedTagCounts, prev.Entry.ExpandedOwnedTags);
+                }
+
                 _active[act.AbilityId] = new ActiveInstance
                 {
-                    Definition = def,
+                    Entry = entry,
                     InstanceSeq = act.InstanceSeq,
                     TargetIds = act.TargetIds is null || act.TargetIds.Count == 0 ? [] : act.TargetIds.ToArray(),
                     Phase = act.Phase,
                     RemainingPhaseTicks = act.RemainingPhaseTicks,
                     ElapsedTicks = act.ElapsedTicks,
                 };
+                GameplayTagUtility.IncrementTagCounts(_activeOwnedTagCounts, entry.ExpandedOwnedTags);
             }
         }
     }
@@ -932,9 +1009,22 @@ public sealed class GameplayAbilitySystem
         return result;
     }
 
-    private int CancelByAnyTag(IReadOnlyList<string> targetTags)
+    private bool AddLooseTagNormalized(string key)
     {
-        if (_active.Count == 0)
+        if (!_looseTags.Add(key))
+        {
+            return false;
+        }
+
+        _scratchTags.Clear();
+        GameplayTagUtility.ExpandSingleTag(key, _scratchTags);
+        GameplayTagUtility.IncrementTagCounts(_looseTagCounts, _scratchTags);
+        return true;
+    }
+
+    private int CancelByTagList(IReadOnlyList<string> normalizedTargetTags)
+    {
+        if (_active.Count == 0 || normalizedTargetTags.Count == 0)
         {
             return 0;
         }
@@ -954,16 +1044,15 @@ public sealed class GameplayAbilitySystem
         for (var i = 0; i < _scratchKeys.Count; i++)
         {
             var id = _scratchKeys[i];
-            if (!_active.TryGetValue(id, out var inst) || inst.Definition.Tags is null)
+            if (!_active.TryGetValue(id, out var inst) || inst.Entry.ExpandedTagSet.Count == 0)
             {
                 continue;
             }
 
             var matched = false;
-            var tags = inst.Definition.Tags;
-            for (var t = 0; t < tags.Count; t++)
+            for (var t = 0; t < normalizedTargetTags.Count; t++)
             {
-                if (ContainsTag(targetTags, tags[t]))
+                if (inst.Entry.ExpandedTagSet.Contains(normalizedTargetTags[t]))
                 {
                     matched = true;
                     break;
@@ -1070,28 +1159,39 @@ public sealed class GameplayAbilitySystem
     private void PublishEvent<TPayload>(string topic, TPayload payload) =>
         _runtimeContext?.Events.Publish(topic, payload);
 
-    private static bool ContainsTag(IReadOnlyList<string>? list, string tag)
+    private static string[] NormalizeTagFilter(IReadOnlyList<string>? rawTags)
     {
-        if (list is null)
+        if (rawTags is null || rawTags.Count == 0)
         {
-            return false;
+            return [];
         }
 
-        for (var i = 0; i < list.Count; i++)
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var list = new List<string>(rawTags.Count);
+        for (var i = 0; i < rawTags.Count; i++)
         {
-            if (string.Equals(list[i]?.Trim(), tag, StringComparison.Ordinal))
+            var raw = rawTags[i];
+            if (string.IsNullOrWhiteSpace(raw))
             {
-                return true;
+                continue;
+            }
+
+            var trimmed = raw.Trim();
+            if (seen.Add(trimmed))
+            {
+                list.Add(trimmed);
             }
         }
 
-        return false;
+        return list.Count == 0 ? [] : [.. list];
     }
 }
 
 /// <summary>模块化运行时下的通用能力系统适配器（支持瞬发/回合/动作/策略全品类）。</summary>
 public sealed class GameplayAbilityCapability : IGameCapability
 {
+    private IDisposable? _periodicSubscription;
+
     public GameplayAbilityCapability(
         IEnumerable<GameplayAbilityDefinition> definitions,
         IEnumerable<AbilityAttributeSpec>? attributes = null,
@@ -1106,9 +1206,22 @@ public sealed class GameplayAbilityCapability : IGameCapability
 
     public void Setup(ModularRuntimeContext context)
     {
+        ArgumentNullException.ThrowIfNull(context);
         System.BindContext(context);
         context.RegisterService(System);
         context.RegisterService(this);
+        if (!System.HasExplicitStatusEffects)
+        {
+            _periodicSubscription = context.Events.Subscribe<StatusEffectPeriodicTrigger>(
+                StatusEffectContainer.PeriodicEventTopic,
+                System.HandlePeriodicTrigger);
+        }
+    }
+
+    public void Teardown(ModularRuntimeContext context)
+    {
+        _periodicSubscription?.Dispose();
+        _periodicSubscription = null;
     }
 
     public bool TrySave(out ModularSectionPayload? payload)

@@ -264,4 +264,206 @@ public sealed class GameplayAbilityTests
         Assert.Equal(4, gas2.GetCooldownRemainingTicks("double_cost"));
         Assert.True(gas2.TryGetActivePhase("double_cost", out var ph, out var rem) && ph == AbilityPhase.Startup && rem == 1);
     }
+
+    [Fact]
+    public void HierarchicalGameplayTags_SupportParentPrefixMatching_AndSiblingRefCounting()
+    {
+        var fx = new StatusEffectContainer([
+            new StatusEffectDefinition("burn", ["state.debuff.burn"]),
+            new StatusEffectDefinition("poison", ["state.debuff.poison"]),
+        ]);
+
+        fx.Apply("burn", 5);
+        fx.Apply("poison", 5);
+        Assert.True(fx.HasTag("state"));
+        Assert.True(fx.HasTag("state.debuff"));
+        Assert.True(fx.HasTag("state.debuff.burn"));
+        Assert.True(fx.HasTag("state.debuff.poison"));
+        Assert.False(fx.HasTag("state.buff"));
+
+        Assert.True(fx.Remove("burn"));
+        Assert.False(fx.HasTag("state.debuff.burn"));
+        Assert.True(fx.HasTag("state.debuff"));
+        Assert.True(fx.HasTag("state"));
+
+        var dispelled = fx.RemoveByTag("state.debuff");
+        Assert.Equal(["poison"], dispelled);
+        Assert.False(fx.HasTag("state.debuff"));
+        Assert.False(fx.HasTag("state"));
+
+        var gas = new GameplayAbilitySystem(
+            [
+                new GameplayAbilityDefinition(
+                    "heavy_combo",
+                    Tags: ["ability.attack.melee"],
+                    ActivationOwnedTags: ["state.combat.channel"],
+                    BlockAbilitiesWithTags: ["ability.attack"],
+                    StartupTicks: 3),
+                new GameplayAbilityDefinition(
+                    "light_jab",
+                    Tags: ["ability.attack.light"]),
+                new GameplayAbilityDefinition(
+                    "cast_shield",
+                    Tags: ["ability.defense"],
+                    ActivationBlockedTags: ["state.combat"],
+                    CancelAbilitiesWithTags: ["ability.attack"]),
+            ],
+            statusEffects: fx);
+
+        Assert.True(gas.AddLooseTag("state.debuff.stun"));
+        Assert.True(gas.AddLooseTag("state.debuff.silence"));
+        Assert.True(gas.HasTag("state"));
+        Assert.True(gas.HasTag("state.debuff"));
+
+        // 移除未直接挂载的父级 Tag 不得破坏子 Tag 引用计数
+        Assert.False(gas.RemoveLooseTag("state.debuff"));
+        Assert.True(gas.HasTag("state.debuff"));
+        Assert.True(gas.RemoveLooseTag("state.debuff.stun"));
+        Assert.True(gas.HasTag("state.debuff"));
+        Assert.True(gas.RemoveLooseTag("state.debuff.silence"));
+        Assert.False(gas.HasTag("state.debuff"));
+        Assert.False(gas.HasTag("state"));
+
+        Assert.True(gas.TryActivate("heavy_combo").Success);
+        Assert.True(gas.HasTag("state.combat"));
+        Assert.True(gas.HasTag("state.combat.channel"));
+
+        var blockedLight = gas.TryActivate("light_jab");
+        Assert.False(blockedLight.Success);
+        Assert.Equal(AbilityActivationRejectionReason.BlockedByTag, blockedLight.Reason);
+        Assert.Equal("ability.attack", blockedLight.Detail);
+
+        var blockedShield = gas.TryActivate("cast_shield");
+        Assert.False(blockedShield.Success);
+        Assert.Equal(AbilityActivationRejectionReason.BlockedByTag, blockedShield.Reason);
+        Assert.Equal("state.combat", blockedShield.Detail);
+
+        var snap = gas.ToSnapshot();
+        var gasRestored = new GameplayAbilitySystem(
+            [
+                new GameplayAbilityDefinition(
+                    "heavy_combo",
+                    Tags: ["ability.attack.melee"],
+                    ActivationOwnedTags: ["state.combat.channel"],
+                    BlockAbilitiesWithTags: ["ability.attack"],
+                    StartupTicks: 3),
+                new GameplayAbilityDefinition(
+                    "light_jab",
+                    Tags: ["ability.attack.light"]),
+                new GameplayAbilityDefinition(
+                    "cast_shield",
+                    Tags: ["ability.defense"],
+                    ActivationBlockedTags: ["state.combat"]),
+            ]);
+        gasRestored.Restore(snap);
+        Assert.True(gasRestored.HasTag("state.combat"));
+        Assert.Equal(1, gasRestored.CancelByTag("ability.attack"));
+        Assert.False(gasRestored.HasTag("state.combat"));
+        Assert.True(gasRestored.TryActivate("light_jab").Success);
+    }
+
+    [Fact]
+    public void PeriodicStatusEffects_ApplyDotAndHot_WithCarryoverClampingAndSnapshots()
+    {
+        StatusEffectDefinition[] effects =
+        [
+            new StatusEffectDefinition(
+                "burn_dot",
+                ["state.debuff.burn"],
+                StatusEffectStackPolicy.Stack,
+                MaxStacks: 3,
+                PeriodTicks: 2,
+                PeriodicAttributeId: "hp",
+                PeriodicDelta: -5.0,
+                TriggerPeriodicOnApply: true,
+                ScalePeriodicByStacks: true),
+            new StatusEffectDefinition(
+                "fixed_regen",
+                ["state.buff.hot"],
+                StatusEffectStackPolicy.Stack,
+                MaxStacks: 2,
+                PeriodTicks: 3,
+                PeriodicAttributeId: "hp",
+                PeriodicDelta: 6.0,
+                TriggerPeriodicOnApply: false,
+                ScalePeriodicByStacks: false),
+        ];
+
+        AbilityAttributeSpec[] attrs =
+        [
+            new AbilityAttributeSpec("max_hp", 100.0, MinValue: 1.0),
+            new AbilityAttributeSpec("hp", 95.0, MinValue: 0.0, MaxAttributeId: "max_hp"),
+        ];
+
+        // 刻意反向注册能力（GAS 在前，StatusEffects 在后），验证事件总线解耦与顺序无关性
+        using var runtime = new ModularRuntimeBuilder("periodic-gas")
+            .AddCapability(new GameplayAbilityCapability([], attrs))
+            .AddCapability(new StatusEffectsCapability(effects))
+            .Build();
+
+        var appliedLog = new List<AbilityPeriodicAppliedEvent>();
+        runtime.Context.Events.Subscribe<AbilityPeriodicAppliedEvent>(
+            GameplayAbilitySystem.PeriodicAppliedEventTopic,
+            appliedLog.Add);
+
+        var fx = runtime.GetService<StatusEffectContainer>();
+        var gas = runtime.GetService<GameplayAbilitySystem>();
+
+        // 1. 首次挂上 burn_dot 立即触发一次 (-5 => 90)
+        fx.Apply("burn_dot", 5);
+        Assert.Equal(90.0, gas.GetAttributeBase("hp"), precision: 6);
+        Assert.Single(appliedLog);
+        Assert.Equal(-5.0, appliedLog[0].AppliedDelta, precision: 6);
+
+        // 叠层 burn_dot (=2层，触发 -10) 与挂上不随层数缩放的 fixed_regen (+6)
+        fx.Apply("burn_dot", 5);
+        fx.Apply("fixed_regen", 7);
+        fx.Apply("fixed_regen", 7);
+        Assert.Equal(2, fx.GetStacks("fixed_regen"));
+
+        // 2. 推进 3 tick：burn_dot 在 tick 2 触发(-10 => 80，余 1 结转)，fixed_regen 在 tick 3 触发(+6 => 86)
+        fx.Tick(3);
+        Assert.Equal(86.0, gas.GetAttributeBase("hp"), precision: 6);
+
+        // 3. 存读档恢复后继续推进 3 tick：
+        // burn_dot 剩余 2 tick、next=1 -> 先在第 1 tick 触发(-10 => 76)后过期，不越界多跳；
+        // fixed_regen 剩余 4->1 tick、next=3 -> 触发一次(+6 => 82)
+        var json = runtime.SaveToJson();
+        using var restored = new ModularRuntimeBuilder("periodic-gas")
+            .AddCapability(new StatusEffectsCapability(effects))
+            .AddCapability(new GameplayAbilityCapability([], attrs))
+            .Build();
+        restored.RestoreFromJson(json);
+
+        var rFx = restored.GetService<StatusEffectContainer>();
+        var rGas = restored.GetService<GameplayAbilitySystem>();
+        Assert.Equal(86.0, rGas.GetAttributeBase("hp"), precision: 6);
+
+        var restoredEvents = new List<AbilityPeriodicAppliedEvent>();
+        restored.Context.Events.Subscribe<AbilityPeriodicAppliedEvent>(
+            GameplayAbilitySystem.PeriodicAppliedEventTopic,
+            restoredEvents.Add);
+
+        var expired = rFx.Tick(3);
+        Assert.Equal(["burn_dot"], expired);
+        Assert.Equal(82.0, rGas.GetAttributeBase("hp"), precision: 6);
+        Assert.Equal(2, restoredEvents.Count);
+
+        // 4. 上下限钳制验证（满血回血与致死灼烧事件汇报实际净变化 AppliedDelta）
+        rGas.SetAttributeBase("hp", 98.0);
+        rFx.Tick(3); // fixed_regen 仅剩 1 tick 不会触发，重新挂起测试钳制
+        rFx.Apply("fixed_regen", 4);
+        restoredEvents.Clear();
+        rFx.Tick(3);
+        Assert.Equal(100.0, rGas.GetAttributeBase("hp"), precision: 6);
+        Assert.Single(restoredEvents);
+        Assert.Equal(2.0, restoredEvents[0].AppliedDelta, precision: 6);
+
+        rGas.SetAttributeBase("hp", 3.0);
+        restoredEvents.Clear();
+        rFx.Apply("burn_dot", 2);
+        Assert.Equal(0.0, rGas.GetAttributeBase("hp"), precision: 6);
+        Assert.Single(restoredEvents);
+        Assert.Equal(-3.0, restoredEvents[0].AppliedDelta, precision: 6);
+    }
 }

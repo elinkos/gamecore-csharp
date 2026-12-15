@@ -29,11 +29,11 @@ ModularGameRuntime CreateTowerDefenseRuntime(IClock clock) =>
         .WithClock(clock)
         .AddCapability(new FixedStepSimulationCapability(new FixedStepOptions(StepDurationSeconds: 1.0 / 60.0)))
         .AddCapability(new StatusEffectsCapability([
-            new StatusEffectDefinition("burn", ["fire", "dot"], StatusEffectStackPolicy.Stack, MaxStacks: 5)
+            new StatusEffectDefinition("burn", ["state.debuff.burn", "fire"], StatusEffectStackPolicy.Stack, MaxStacks: 5, PeriodTicks: 2, PeriodicAttributeId: "hp", PeriodicDelta: -5)
         ]))
         .AddCapability(new LocalizationCapability("zh-CN", tables))
         .AddCapability(new UtilityAiCapability())
-        .AddCapability(new GameplayAbilityCapability(abilities, attributes)) // 通用类 UE GAS：默认瞬发/可配分段、充能、属性集、Tag门控与 Cue
+        .AddCapability(new GameplayAbilityCapability(abilities, attributes)) // 通用类 UE GAS：O(1) 层级父子 Tag、周期 DoT/HoT 联动、充能与属性集
         .AddCapability(new NetworkSyncCapability(myEngineTransport)) // 仅联机/MMOARPG按需挂载
         .AddCapability(new MyWaveDirectorCapability()) // 自定义游戏能力，可声明 DependsOn
         .Build();

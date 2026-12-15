@@ -770,6 +770,9 @@ public sealed class FixedStepSimulationCapability : IGameCapability
 /// <summary>内置跨品类状态效果/Buff 容器能力适配器（卡牌/肉鸽/战术/RPG 通用）。</summary>
 public sealed class StatusEffectsCapability : IGameCapability
 {
+    private ModularRuntimeContext? _context;
+    private Action<StatusEffectPeriodicTrigger>? _periodicForwarder;
+
     public StatusEffectsCapability(IEnumerable<StatusEffectDefinition> definitions)
     {
         Container = new StatusEffectContainer(definitions);
@@ -781,7 +784,10 @@ public sealed class StatusEffectsCapability : IGameCapability
 
     public void Setup(ModularRuntimeContext context)
     {
+        _context = context;
         context.RegisterService(Container);
+        _periodicForwarder = trigger => _context?.Events.Publish(StatusEffectContainer.PeriodicEventTopic, trigger);
+        Container.PeriodicTriggered += _periodicForwarder;
     }
 
     public bool TrySave(out ModularSectionPayload? payload)
@@ -798,6 +804,17 @@ public sealed class StatusEffectsCapability : IGameCapability
         ArgumentNullException.ThrowIfNull(payload);
         var snapshot = payload.Deserialize(GameCoreJsonContext.PortableDefault.StatusEffectSnapshot);
         Container.Restore(snapshot);
+    }
+
+    public void Teardown(ModularRuntimeContext context)
+    {
+        if (_periodicForwarder is not null)
+        {
+            Container.PeriodicTriggered -= _periodicForwarder;
+            _periodicForwarder = null;
+        }
+
+        _context = null;
     }
 }
 
