@@ -16,6 +16,7 @@
 ```csharp
 using Game.Core.Abstractions;
 using Game.Core.Localization;
+using Game.Core.Networking;
 using Game.Core.Runtime;
 using Game.Core.Simulation;
 using Game.Core.StatusEffects;
@@ -31,6 +32,7 @@ ModularGameRuntime CreateTowerDefenseRuntime(IClock clock) =>
         ]))
         .AddCapability(new LocalizationCapability("zh-CN", tables))
         .AddCapability(new UtilityAiCapability())
+        .AddCapability(new NetworkSyncCapability(myEngineTransport)) // 仅联机/MMOARPG按需挂载
         .AddCapability(new MyWaveDirectorCapability()) // 自定义游戏能力，可声明 DependsOn
         .Build();
 
