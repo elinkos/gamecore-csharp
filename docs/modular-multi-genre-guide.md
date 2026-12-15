@@ -14,6 +14,7 @@
 ## 轨道 1 快速装配示例（零 `GameSession` / 零武侠字段）
 
 ```csharp
+using Game.Core.Abilities;
 using Game.Core.Abstractions;
 using Game.Core.Localization;
 using Game.Core.Networking;
@@ -32,6 +33,7 @@ ModularGameRuntime CreateTowerDefenseRuntime(IClock clock) =>
         ]))
         .AddCapability(new LocalizationCapability("zh-CN", tables))
         .AddCapability(new UtilityAiCapability())
+        .AddCapability(new GameplayAbilityCapability(abilities, attributes)) // 类 UE GAS：属性集/Tag门控/冷却开销/多阶段时间轴/Cue
         .AddCapability(new NetworkSyncCapability(myEngineTransport)) // 仅联机/MMOARPG按需挂载
         .AddCapability(new MyWaveDirectorCapability()) // 自定义游戏能力，可声明 DependsOn
         .Build();

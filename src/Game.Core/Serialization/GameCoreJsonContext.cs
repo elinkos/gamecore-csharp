@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Game.Core.Abilities;
 using Game.Core.Localization;
 using Game.Core.Model;
 using Game.Core.Persistence;
@@ -22,6 +23,7 @@ namespace Game.Core.Serialization;
 [JsonSerializable(typeof(FixedStepSnapshot))]
 [JsonSerializable(typeof(StatusEffectSnapshot))]
 [JsonSerializable(typeof(LocalizationSnapshot))]
+[JsonSerializable(typeof(AbilitySystemSnapshot))]
 [JsonSerializable(typeof(ModularSaveEnvelope))]
 [JsonSerializable(typeof(ModularSectionPayload))]
 [JsonSerializable(typeof(IReadOnlyDictionary<string, ModularSectionPayload>))]
