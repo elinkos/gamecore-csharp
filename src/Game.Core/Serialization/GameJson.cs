@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -36,6 +37,14 @@ public static class GameJson
         };
     }
 
+    [UnconditionalSuppressMessage(
+        "Trimming",
+        "IL2026:Members annotated with RequiresUnreferencedCodeAttribute require dynamic access otherwise can break functionality when trimming application code",
+        Justification = "Reflection fallback is strictly guarded by JsonSerializer.IsReflectionEnabledByDefault; AOT/trimmed hosts use CreateAotOptions or source-generated contexts.")]
+    [UnconditionalSuppressMessage(
+        "AOT",
+        "IL3050:Calling members annotated with 'RequiresDynamicCodeAttribute' may break functionality when AOT compiling.",
+        Justification = "Reflection fallback is strictly guarded by JsonSerializer.IsReflectionEnabledByDefault; AOT hosts use CreateAotOptions or source-generated contexts.")]
     private static JsonSerializerOptions CreateDefaultOptions()
     {
         var options = CreateOptionsWithoutResolver();

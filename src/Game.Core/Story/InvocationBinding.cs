@@ -142,20 +142,53 @@ internal static class InvocationBinding
             ?? throw new InvalidOperationException(
                 $"Invocation '{invocationName}' params parameter '{parameter.Name}' must be an array.");
         var remainingCount = args.Count - argumentIndex;
-        var array = Array.CreateInstance(elementType, remainingCount);
-        for (var index = 0; index < remainingCount; index += 1)
+        var parameterName = parameter.Name ?? "argument";
+        Array result;
+        if (elementType == typeof(string))
         {
-            array.SetValue(
-                ConvertArgument(
-                    invocationName,
-                    elementType,
-                    parameter.Name ?? index.ToString(),
-                    args[argumentIndex + index],
-                    argumentIndex + index),
-                index);
+            result = BindTypedParamArray(invocationName, parameterName, args, argumentIndex, remainingCount, static (v, ctx) => v.AsString(ctx));
+        }
+        else if (elementType == typeof(int))
+        {
+            result = BindTypedParamArray(invocationName, parameterName, args, argumentIndex, remainingCount, static (v, ctx) => v.AsInt32(ctx));
+        }
+        else if (elementType == typeof(double))
+        {
+            result = BindTypedParamArray(invocationName, parameterName, args, argumentIndex, remainingCount, static (v, ctx) => v.AsNumber(ctx));
+        }
+        else if (elementType == typeof(bool))
+        {
+            result = BindTypedParamArray(invocationName, parameterName, args, argumentIndex, remainingCount, static (v, ctx) => v.AsBoolean(ctx));
+        }
+        else if (elementType == typeof(ExprValue))
+        {
+            result = BindTypedParamArray(invocationName, parameterName, args, argumentIndex, remainingCount, static (v, _) => v);
+        }
+        else
+        {
+            throw new InvalidOperationException(
+                $"Invocation '{invocationName}' parameter '{parameterName}' has unsupported type '{elementType.Name}'.");
         }
 
         argumentIndex += remainingCount;
+        return result;
+    }
+
+    private static T[] BindTypedParamArray<T>(
+        string invocationName,
+        string parameterName,
+        IReadOnlyList<ExprValue> args,
+        int startIndex,
+        int count,
+        Func<ExprValue, string, T> converter)
+    {
+        var array = new T[count];
+        var context = $"Invocation '{invocationName}' argument '{parameterName}'";
+        for (var index = 0; index < count; index += 1)
+        {
+            array[index] = converter(args[startIndex + index], context);
+        }
+
         return array;
     }
 

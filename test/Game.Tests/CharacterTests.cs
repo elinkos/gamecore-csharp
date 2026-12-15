@@ -286,7 +286,7 @@ public sealed class CharacterTests
         // 纯阳无极功→纯阳无极功 的显式自引用约定），否则空键进入快照桶使
         // RebuildSnapshot/PartyService.Join 抛 ArgumentNullException。
         var selfBonus = new SkillAffixDefinition(
-            new SkillBonusModifierAffix(null, ModifierValue.Add(0.15)),
+            new SkillBonusModifierAffix(null!, ModifierValue.Add(0.15)),
             MinimumLevel: 14);
         var skill = TestContentFactory.CreateInternalSkill(
             "xuanyue_mental",
@@ -310,7 +310,7 @@ public sealed class CharacterTests
             new SkillBonusModifierAffix("纯阳无极功", ModifierValue.Add(0.15)),
             MinimumLevel: 1);
         var nullBonus = new SkillAffixDefinition(
-            new SkillBonusModifierAffix(null, ModifierValue.Add(0.1)),
+            new SkillBonusModifierAffix(null!, ModifierValue.Add(0.1)),
             MinimumLevel: 1);
 
         var resolved = AffixResolver.ResolveSkillAffixes(

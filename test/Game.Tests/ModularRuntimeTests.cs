@@ -195,6 +195,14 @@ public sealed class ModularRuntimeTests
         var restoredDirector = restored.GetService<WaveDirectorCapability>();
         Assert.Equal(2, restoredDirector.WaveNumber);
         Assert.Equal(225, restoredDirector.RemainingGold);
+
+        // 验证仅组合 STJ Source-Generation 解析器（零反射回退）即可完成信封+自定义节点整包反序列化
+        var strictAotOptions = GameJson.CreateAotOptions(GameCoreJsonContext.PortableDefault, ModularTestsJsonContext.Default);
+        var envelopeViaStrictAot = System.Text.Json.JsonSerializer.Deserialize<ModularSaveEnvelope>(json, strictAotOptions);
+        Assert.NotNull(envelopeViaStrictAot);
+        var strictWave = envelopeViaStrictAot!.Sections["game.wave_director"].Deserialize(ModularTestsJsonContext.Default.WaveStateSnapshot);
+        Assert.Equal(2, strictWave.WaveNumber);
+        Assert.Equal(225, strictWave.RemainingGold);
     }
 
     [Fact]
