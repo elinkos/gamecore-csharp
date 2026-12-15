@@ -33,7 +33,7 @@ ModularGameRuntime CreateTowerDefenseRuntime(IClock clock) =>
         ]))
         .AddCapability(new LocalizationCapability("zh-CN", tables))
         .AddCapability(new UtilityAiCapability())
-        .AddCapability(new GameplayAbilityCapability(abilities, attributes)) // 类 UE GAS：属性集/Tag门控/冷却开销/多阶段时间轴/Cue
+        .AddCapability(new GameplayAbilityCapability(abilities, attributes)) // 通用类 UE GAS：默认瞬发/可配分段、充能、属性集、Tag门控与 Cue
         .AddCapability(new NetworkSyncCapability(myEngineTransport)) // 仅联机/MMOARPG按需挂载
         .AddCapability(new MyWaveDirectorCapability()) // 自定义游戏能力，可声明 DependsOn
         .Build();

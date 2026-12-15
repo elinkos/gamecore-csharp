@@ -18,9 +18,10 @@ public enum AbilityActivationRejectionReason
     UnknownAbility = 1,
     AlreadyActive = 2,
     CooldownRemaining = 3,
-    BlockedByTag = 4,
-    MissingRequiredTag = 5,
-    InsufficientCost = 6,
+    NoChargesRemaining = 4,
+    BlockedByTag = 5,
+    MissingRequiredTag = 6,
+    InsufficientCost = 7,
 }
 
 public sealed record AbilityAttributeSpec(
@@ -38,6 +39,13 @@ public sealed record AbilityAppliedEffectSpec(
     string EffectId,
     int? DurationTicks = null);
 
+/// <summary>
+/// 通用跨品类技能定义（默认三段为 0 即瞬发，兼容回合制/卡牌/战棋与分段动作/引导技能）：
+/// <para>
+/// • <see cref="MaxCharges"/> 为 0 时走经典独立冷却；&gt;= 1 时启用充能池（<see cref="CooldownTicks"/> &gt; 0 则自动回充，= 0 则代表每场/手动重置限次）。<br/>
+/// • <see cref="StartupTicks"/>/<see cref="ActiveTicks"/>/<see cref="RecoveryTicks"/> 任一 &gt; 0 时进入多阶段时间轴，否则一次激活即时完成。
+/// </para>
+/// </summary>
 public sealed record GameplayAbilityDefinition(
     string Id,
     IReadOnlyList<string>? Tags = null,
@@ -48,12 +56,13 @@ public sealed record GameplayAbilityDefinition(
     IReadOnlyList<string>? BlockAbilitiesWithTags = null,
     IReadOnlyList<AbilityCostSpec>? Costs = null,
     int CooldownTicks = 0,
+    int MaxCharges = 0,
     int StartupTicks = 0,
-    int ActiveTicks = 1,
+    int ActiveTicks = 0,
     int RecoveryTicks = 0,
     bool CanCancelInRecovery = true,
     IReadOnlyList<AbilityAppliedEffectSpec>? SelfEffectsOnActivate = null,
-    IReadOnlyList<AbilityAppliedEffectSpec>? SelfEffectsOnHit = null,
+    IReadOnlyList<AbilityAppliedEffectSpec>? SelfEffectsOnExecution = null,
     string? CueId = null);
 
 public readonly record struct AbilityActivationResult(
@@ -65,7 +74,9 @@ public readonly record struct AbilityActivationResult(
 public sealed record AbilityActivatedEvent(
     string AbilityId,
     long InstanceSeq,
+    bool IsInstant,
     AbilityPhase InitialPhase,
+    IReadOnlyList<string> TargetIds,
     string? CueId);
 
 public sealed record AbilityPhaseChangedEvent(
@@ -74,13 +85,14 @@ public sealed record AbilityPhaseChangedEvent(
     AbilityPhase OldPhase,
     AbilityPhase NewPhase);
 
-public sealed record AbilityHitboxWindowEvent(
+public sealed record AbilityExecutionWindowEvent(
     string AbilityId,
     long InstanceSeq,
     int ActiveTicks,
+    IReadOnlyList<string> TargetIds,
     string? CueId);
 
-public sealed record AbilityHitConfirmedEvent(
+public sealed record AbilityExecutionConfirmedEvent(
     string AbilityId,
     long InstanceSeq,
     IReadOnlyList<string> TargetIds);
@@ -94,45 +106,57 @@ public sealed record AbilityCueEvent(
     string CueId,
     string AbilityId,
     long InstanceSeq,
-    string Trigger);
+    string Trigger,
+    IReadOnlyList<string> TargetIds);
 
 public sealed record AbilityCooldownRecord(string AbilityId, int RemainingTicks);
+
+public sealed record AbilityChargeRecord(string AbilityId, int RemainingCharges, int RechargeRemainingTicks);
 
 public sealed record ActiveAbilityRecord(
     string AbilityId,
     long InstanceSeq,
     AbilityPhase Phase,
     int RemainingPhaseTicks,
-    int ElapsedTicks);
+    int ElapsedTicks,
+    IReadOnlyList<string>? TargetIds = null);
 
 public sealed record AbilitySystemSnapshot(
     long NextInstanceSeq,
     IReadOnlyDictionary<string, double> AttributeBases,
     IReadOnlyList<string> LooseTags,
     IReadOnlyList<AbilityCooldownRecord> Cooldowns,
-    IReadOnlyList<ActiveAbilityRecord> ActiveAbilities);
+    IReadOnlyList<ActiveAbilityRecord> ActiveAbilities,
+    IReadOnlyList<AbilityChargeRecord>? Charges = null);
 
 /// <summary>
-/// 跨品类引擎无关类 UE GAS（Gameplay Ability System）技能、属性与 Tag 裁决系统：
-/// 统一管理属性集（Base/Current/Clamp）、Tag 激活门控与互斥打断、原子开销与冷却、
-/// Startup → Active → Recovery 确定性时间轴与 GameplayCue 事件通知，可独立或搭配
-/// <see cref="StatusEffectContainer"/> 与 <see cref="Game.Core.Simulation.FixedStepScheduler"/> 运行。
+/// 跨品类引擎无关类 UE GAS 技能、属性、充能与 Tag 裁决系统：
+/// <para>
+/// 统一适用即时动作、回合制 RPG、战棋与策略肉鸽；热路径 <see cref="AdvanceTicks"/> 零堆分配。
+/// 可独立运行，也可自动联动 <see cref="StatusEffectContainer"/> 与 <see cref="ModularSessionEventBus"/>。
+/// </para>
 /// </summary>
 public sealed class GameplayAbilitySystem
 {
     public const string DefaultExtensionModuleId = "core.abilities.gas";
     public const string ActivatedEventTopic = "ability.activated";
     public const string PhaseChangedEventTopic = "ability.phase_changed";
-    public const string HitboxWindowEventTopic = "ability.hitbox_window";
-    public const string HitConfirmedEventTopic = "ability.hit_confirmed";
+    public const string ExecutionWindowEventTopic = "ability.execution_window";
+    public const string ExecutionConfirmedEventTopic = "ability.execution_confirmed";
     public const string EndedEventTopic = "ability.ended";
     public const string CueEventTopic = "ability.cue";
 
     private readonly Dictionary<string, GameplayAbilityDefinition> _catalog = new(StringComparer.Ordinal);
     private readonly Dictionary<string, AttributeSlot> _attributes = new(StringComparer.Ordinal);
     private readonly Dictionary<string, int> _cooldowns = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, ChargeState> _charges = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ActiveInstance> _active = new(StringComparer.Ordinal);
     private readonly HashSet<string> _looseTags = new(StringComparer.Ordinal);
+
+    // 复用临时缓冲，保证 AdvanceTicks 与 CancelByAnyTag 在稳态热路径下零堆分配
+    private readonly List<string> _scratchKeys = new(16);
+    private readonly List<string> _scratchExpired = new(16);
+
     private readonly StatusEffectContainer? _explicitStatusEffects;
     private ModularRuntimeContext? _runtimeContext;
     private long _nextInstanceSeq = 1;
@@ -146,10 +170,17 @@ public sealed class GameplayAbilitySystem
         public string? MaxAttributeId { get; init; }
     }
 
+    private sealed class ChargeState
+    {
+        public int Remaining { get; set; }
+        public int RechargeTicks { get; set; }
+    }
+
     private sealed class ActiveInstance
     {
         public required GameplayAbilityDefinition Definition { get; init; }
         public required long InstanceSeq { get; init; }
+        public required IReadOnlyList<string> TargetIds { get; init; }
         public AbilityPhase Phase { get; set; }
         public int RemainingPhaseTicks { get; set; }
         public int ElapsedTicks { get; set; }
@@ -181,9 +212,9 @@ public sealed class GameplayAbilitySystem
             ArgumentNullException.ThrowIfNull(def);
             ArgumentException.ThrowIfNullOrWhiteSpace(def.Id);
             var id = def.Id.Trim();
-            if (def.CooldownTicks < 0 || def.StartupTicks < 0 || def.ActiveTicks < 0 || def.RecoveryTicks < 0)
+            if (def.CooldownTicks < 0 || def.MaxCharges < 0 || def.StartupTicks < 0 || def.ActiveTicks < 0 || def.RecoveryTicks < 0)
             {
-                throw new ArgumentOutOfRangeException(nameof(definitions), $"Ability '{id}' ticks cannot be negative.");
+                throw new ArgumentOutOfRangeException(nameof(definitions), $"Ability '{id}' ticks and MaxCharges cannot be negative.");
             }
 
             if (def.Costs is not null)
@@ -199,7 +230,16 @@ public sealed class GameplayAbilitySystem
                 }
             }
 
-            _catalog[id] = def with { Id = id };
+            var normalized = def with { Id = id };
+            _catalog[id] = normalized;
+            if (normalized.MaxCharges > 0)
+            {
+                _charges[id] = new ChargeState
+                {
+                    Remaining = normalized.MaxCharges,
+                    RechargeTicks = 0,
+                };
+            }
         }
     }
 
@@ -299,7 +339,53 @@ public sealed class GameplayAbilitySystem
     public int GetCooldownRemainingTicks(string abilityId)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(abilityId);
-        return _cooldowns.TryGetValue(abilityId.Trim(), out var remaining) ? remaining : 0;
+        var key = abilityId.Trim();
+        if (_charges.TryGetValue(key, out var cs))
+        {
+            return cs.RechargeTicks;
+        }
+
+        return _cooldowns.TryGetValue(key, out var remaining) ? remaining : 0;
+    }
+
+    public int GetRemainingCharges(string abilityId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(abilityId);
+        var key = abilityId.Trim();
+        if (_charges.TryGetValue(key, out var cs))
+        {
+            return cs.Remaining;
+        }
+
+        return _catalog.ContainsKey(key) ? int.MaxValue : 0;
+    }
+
+    public int RestoreCharges(string abilityId, int amount)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(abilityId);
+        if (amount < 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(amount), "Amount cannot be negative.");
+        }
+
+        var key = abilityId.Trim();
+        if (!_catalog.TryGetValue(key, out var def))
+        {
+            throw new KeyNotFoundException($"Unknown ability '{key}'.");
+        }
+
+        if (!_charges.TryGetValue(key, out var cs))
+        {
+            return int.MaxValue;
+        }
+
+        cs.Remaining = Math.Min(def.MaxCharges, cs.Remaining + amount);
+        if (cs.Remaining >= def.MaxCharges)
+        {
+            cs.RechargeTicks = 0;
+        }
+
+        return cs.Remaining;
     }
 
     public bool IsAbilityActive(string abilityId)
@@ -337,12 +423,18 @@ public sealed class GameplayAbilitySystem
             return new AbilityActivationResult(false, AbilityActivationRejectionReason.AlreadyActive, key);
         }
 
-        if (_cooldowns.TryGetValue(key, out var cd) && cd > 0)
+        if (def.MaxCharges > 0)
+        {
+            if (!_charges.TryGetValue(key, out var cs) || cs.Remaining <= 0)
+            {
+                return new AbilityActivationResult(false, AbilityActivationRejectionReason.NoChargesRemaining, key);
+            }
+        }
+        else if (_cooldowns.TryGetValue(key, out var cd) && cd > 0)
         {
             return new AbilityActivationResult(false, AbilityActivationRejectionReason.CooldownRemaining, key);
         }
 
-        // 检查正在运行技能施加的 BlockAbilitiesWithTags
         if (def.Tags is not null)
         {
             foreach (var running in _active.Values)
@@ -353,8 +445,9 @@ public sealed class GameplayAbilitySystem
                     continue;
                 }
 
-                foreach (var abilityTag in def.Tags)
+                for (var i = 0; i < def.Tags.Count; i++)
                 {
+                    var abilityTag = def.Tags[i];
                     if (ContainsTag(blockedByRunning, abilityTag))
                     {
                         return new AbilityActivationResult(false, AbilityActivationRejectionReason.BlockedByTag, abilityTag);
@@ -365,8 +458,9 @@ public sealed class GameplayAbilitySystem
 
         if (def.ActivationBlockedTags is not null)
         {
-            foreach (var blockedTag in def.ActivationBlockedTags)
+            for (var i = 0; i < def.ActivationBlockedTags.Count; i++)
             {
+                var blockedTag = def.ActivationBlockedTags[i];
                 if (!string.IsNullOrWhiteSpace(blockedTag) && HasTag(blockedTag))
                 {
                     return new AbilityActivationResult(false, AbilityActivationRejectionReason.BlockedByTag, blockedTag.Trim());
@@ -376,8 +470,9 @@ public sealed class GameplayAbilitySystem
 
         if (def.ActivationRequiredTags is not null)
         {
-            foreach (var reqTag in def.ActivationRequiredTags)
+            for (var i = 0; i < def.ActivationRequiredTags.Count; i++)
             {
+                var reqTag = def.ActivationRequiredTags[i];
                 if (!string.IsNullOrWhiteSpace(reqTag) && !HasTag(reqTag))
                 {
                     return new AbilityActivationResult(false, AbilityActivationRejectionReason.MissingRequiredTag, reqTag.Trim());
@@ -387,11 +482,13 @@ public sealed class GameplayAbilitySystem
 
         if (def.Costs is not null)
         {
-            foreach (var cost in def.Costs)
+            for (var i = 0; i < def.Costs.Count; i++)
             {
-                if (!_attributes.ContainsKey(cost.AttributeId.Trim()) || GetAttributeCurrent(cost.AttributeId) + 1e-9 < cost.Amount)
+                var cost = def.Costs[i];
+                var attrKey = cost.AttributeId.Trim();
+                if (!_attributes.ContainsKey(attrKey) || GetAttributeCurrent(attrKey) + 1e-9 < cost.Amount)
                 {
-                    return new AbilityActivationResult(false, AbilityActivationRejectionReason.InsufficientCost, cost.AttributeId.Trim());
+                    return new AbilityActivationResult(false, AbilityActivationRejectionReason.InsufficientCost, attrKey);
                 }
             }
         }
@@ -399,7 +496,7 @@ public sealed class GameplayAbilitySystem
         return new AbilityActivationResult(true);
     }
 
-    public AbilityActivationResult TryActivate(string abilityId)
+    public AbilityActivationResult TryActivate(string abilityId, IReadOnlyList<string>? targetIds = null)
     {
         var check = CanActivate(abilityId);
         if (!check.Success)
@@ -409,23 +506,32 @@ public sealed class GameplayAbilitySystem
 
         var key = abilityId.Trim();
         var def = _catalog[key];
+        var targets = targetIds is null || targetIds.Count == 0 ? [] : targetIds.ToArray();
 
-        // 先打断匹配 CancelAbilitiesWithTags 的活跃技能
         if (def.CancelAbilitiesWithTags is { Count: > 0 })
         {
             CancelByAnyTag(def.CancelAbilitiesWithTags);
         }
 
-        // 原子扣减消耗并启动冷却
         if (def.Costs is not null)
         {
-            foreach (var cost in def.Costs)
+            for (var i = 0; i < def.Costs.Count; i++)
             {
+                var cost = def.Costs[i];
                 ModifyAttributeBase(cost.AttributeId, -cost.Amount);
             }
         }
 
-        if (def.CooldownTicks > 0)
+        if (def.MaxCharges > 0)
+        {
+            var cs = _charges[key];
+            cs.Remaining--;
+            if (def.CooldownTicks > 0 && cs.RechargeTicks == 0)
+            {
+                cs.RechargeTicks = def.CooldownTicks;
+            }
+        }
+        else if (def.CooldownTicks > 0)
         {
             _cooldowns[key] = def.CooldownTicks;
         }
@@ -439,9 +545,11 @@ public sealed class GameplayAbilitySystem
 
         if (!hasStartup && !hasActive && !hasRecovery)
         {
-            // 瞬发技能：立即激发 Cue 与结束事件
-            PublishCue(def.CueId, key, seq, "instant");
-            PublishEvent(ActivatedEventTopic, new AbilityActivatedEvent(key, seq, AbilityPhase.Active, def.CueId));
+            // 瞬发（默认路径）：立即生效执行效果与 Cue，零多段滞留
+            ApplyEffects(def.SelfEffectsOnExecution);
+            PublishEvent(ActivatedEventTopic, new AbilityActivatedEvent(key, seq, IsInstant: true, AbilityPhase.Active, targets, def.CueId));
+            PublishCue(def.CueId, key, seq, "instant", targets);
+            PublishEvent(ExecutionConfirmedEventTopic, new AbilityExecutionConfirmedEvent(key, seq, targets));
             PublishEvent(EndedEventTopic, new AbilityEndedEvent(key, seq, WasCanceled: false));
             return new AbilityActivationResult(true, InstanceSeq: seq);
         }
@@ -456,17 +564,18 @@ public sealed class GameplayAbilitySystem
         {
             Definition = def,
             InstanceSeq = seq,
+            TargetIds = targets,
             Phase = initialPhase,
             RemainingPhaseTicks = initialTicks,
             ElapsedTicks = 0,
         };
         _active[key] = instance;
 
-        PublishEvent(ActivatedEventTopic, new AbilityActivatedEvent(key, seq, initialPhase, def.CueId));
-        PublishCue(def.CueId, key, seq, "activate");
+        PublishEvent(ActivatedEventTopic, new AbilityActivatedEvent(key, seq, IsInstant: false, initialPhase, targets, def.CueId));
+        PublishCue(def.CueId, key, seq, "activate", targets);
         if (initialPhase == AbilityPhase.Active)
         {
-            EmitHitboxWindow(instance);
+            EmitExecutionWindow(instance);
         }
 
         return new AbilityActivationResult(true, InstanceSeq: seq);
@@ -484,26 +593,69 @@ public sealed class GameplayAbilitySystem
             return 0;
         }
 
-        // 递减全部冷却
+        // 1. 经典独立冷却递减（零分配复用缓冲）
         if (_cooldowns.Count > 0)
         {
-            var expiredCooldowns = new List<string>();
-            foreach (var key in _cooldowns.Keys.ToArray())
+            _scratchKeys.Clear();
+            _scratchExpired.Clear();
+            foreach (var k in _cooldowns.Keys)
             {
-                var next = _cooldowns[key] - deltaTicks;
+                _scratchKeys.Add(k);
+            }
+
+            for (var i = 0; i < _scratchKeys.Count; i++)
+            {
+                var k = _scratchKeys[i];
+                var next = _cooldowns[k] - deltaTicks;
                 if (next <= 0)
                 {
-                    expiredCooldowns.Add(key);
+                    _scratchExpired.Add(k);
                 }
                 else
                 {
-                    _cooldowns[key] = next;
+                    _cooldowns[k] = next;
                 }
             }
 
-            foreach (var key in expiredCooldowns)
+            for (var i = 0; i < _scratchExpired.Count; i++)
             {
-                _cooldowns.Remove(key);
+                _cooldowns.Remove(_scratchExpired[i]);
+            }
+        }
+
+        // 2. 充能自动回充（支持单次大 dt 连充多格，余数结转不丢失）
+        if (_charges.Count > 0)
+        {
+            foreach (var pair in _charges)
+            {
+                var cs = pair.Value;
+                if (cs.RechargeTicks <= 0)
+                {
+                    continue;
+                }
+
+                var def = _catalog[pair.Key];
+                if (def.CooldownTicks <= 0 || cs.Remaining >= def.MaxCharges)
+                {
+                    cs.RechargeTicks = 0;
+                    continue;
+                }
+
+                var rem = deltaTicks;
+                while (rem > 0 && cs.Remaining < def.MaxCharges)
+                {
+                    if (rem < cs.RechargeTicks)
+                    {
+                        cs.RechargeTicks -= rem;
+                        rem = 0;
+                    }
+                    else
+                    {
+                        rem -= cs.RechargeTicks;
+                        cs.Remaining++;
+                        cs.RechargeTicks = cs.Remaining < def.MaxCharges ? def.CooldownTicks : 0;
+                    }
+                }
             }
         }
 
@@ -512,10 +664,22 @@ public sealed class GameplayAbilitySystem
             return 0;
         }
 
-        var completedCount = 0;
-        var orderedKeys = _active.Keys.OrderBy(static k => k, StringComparer.Ordinal).ToArray();
-        foreach (var id in orderedKeys)
+        // 3. 分段能力时间轴推进（按字典序保证跨平台确定性，复用缓冲零分配）
+        _scratchKeys.Clear();
+        foreach (var k in _active.Keys)
         {
+            _scratchKeys.Add(k);
+        }
+
+        if (_scratchKeys.Count > 1)
+        {
+            _scratchKeys.Sort(StringComparer.Ordinal);
+        }
+
+        var completedCount = 0;
+        for (var i = 0; i < _scratchKeys.Count; i++)
+        {
+            var id = _scratchKeys[i];
             if (!_active.TryGetValue(id, out var inst))
             {
                 continue;
@@ -577,25 +741,33 @@ public sealed class GameplayAbilitySystem
         return CancelByAnyTag([tag]);
     }
 
-    public void ConfirmHit(string abilityId, IReadOnlyList<string> targetIds)
+    /// <summary>
+    /// 宿主确认分段技能到达实际结算时刻时回调：
+    /// 动作项目在物理碰撞命中目标后调用，回合/战棋项目在选定目标或播放前置演出完毕后调用。
+    /// </summary>
+    public void ConfirmExecution(string abilityId, IReadOnlyList<string>? targetIds = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(abilityId);
-        ArgumentNullException.ThrowIfNull(targetIds);
         var key = abilityId.Trim();
         if (!_catalog.TryGetValue(key, out var def))
         {
             throw new KeyNotFoundException($"Unknown ability '{key}'.");
         }
 
-        var seq = _active.TryGetValue(key, out var inst) ? inst.InstanceSeq : 0L;
-        ApplyEffects(def.SelfEffectsOnHit);
-        PublishEvent(HitConfirmedEventTopic, new AbilityHitConfirmedEvent(key, seq, targetIds.ToArray()));
-        PublishCue(def.CueId, key, seq, "hit_confirmed");
+        var activeInst = _active.TryGetValue(key, out var inst) ? inst : null;
+        var seq = activeInst?.InstanceSeq ?? 0L;
+        var effectiveTargets = targetIds is not null
+            ? (targetIds.Count == 0 ? Array.Empty<string>() : targetIds.ToArray())
+            : (activeInst?.TargetIds ?? Array.Empty<string>());
+
+        ApplyEffects(def.SelfEffectsOnExecution);
+        PublishEvent(ExecutionConfirmedEventTopic, new AbilityExecutionConfirmedEvent(key, seq, effectiveTargets));
+        PublishCue(def.CueId, key, seq, "execution_confirmed", effectiveTargets);
     }
 
     public AbilitySystemSnapshot ToSnapshot()
     {
-        var attrs = new Dictionary<string, double>(StringComparer.Ordinal);
+        var attrs = new Dictionary<string, double>(_attributes.Count, StringComparer.Ordinal);
         foreach (var pair in _attributes.OrderBy(static p => p.Key, StringComparer.Ordinal))
         {
             attrs[pair.Key] = pair.Value.BaseValue;
@@ -606,6 +778,10 @@ public sealed class GameplayAbilitySystem
             .OrderBy(static p => p.Key, StringComparer.Ordinal)
             .Select(static p => new AbilityCooldownRecord(p.Key, p.Value))
             .ToArray();
+        var charges = _charges
+            .OrderBy(static p => p.Key, StringComparer.Ordinal)
+            .Select(static p => new AbilityChargeRecord(p.Key, p.Value.Remaining, p.Value.RechargeTicks))
+            .ToArray();
         var actives = _active.Values
             .OrderBy(static a => a.InstanceSeq)
             .Select(static a => new ActiveAbilityRecord(
@@ -613,10 +789,11 @@ public sealed class GameplayAbilitySystem
                 a.InstanceSeq,
                 a.Phase,
                 a.RemainingPhaseTicks,
-                a.ElapsedTicks))
+                a.ElapsedTicks,
+                a.TargetIds.Count == 0 ? null : a.TargetIds))
             .ToArray();
 
-        return new AbilitySystemSnapshot(_nextInstanceSeq, attrs, loose, cds, actives);
+        return new AbilitySystemSnapshot(_nextInstanceSeq, attrs, loose, cds, actives, charges);
     }
 
     public void Restore(AbilitySystemSnapshot snapshot)
@@ -634,7 +811,6 @@ public sealed class GameplayAbilitySystem
             }
         }
 
-        // 先写全部基值再统一钳制，防止 hp 在 max_hp 之前恢复时被旧上限误裁
         foreach (var slot in _attributes.Values)
         {
             slot.BaseValue = ClampAttributeValue(slot, slot.BaseValue, isCurrentEval: false);
@@ -652,9 +828,25 @@ public sealed class GameplayAbilitySystem
         _cooldowns.Clear();
         foreach (var cd in snapshot.Cooldowns)
         {
-            if (_catalog.ContainsKey(cd.AbilityId) && cd.RemainingTicks > 0)
+            if (_catalog.TryGetValue(cd.AbilityId, out var def) && def.MaxCharges == 0 && cd.RemainingTicks > 0)
             {
                 _cooldowns[cd.AbilityId] = cd.RemainingTicks;
+            }
+        }
+
+        if (snapshot.Charges is not null)
+        {
+            foreach (var rec in snapshot.Charges)
+            {
+                if (_catalog.TryGetValue(rec.AbilityId, out var def)
+                    && def.MaxCharges > 0
+                    && _charges.TryGetValue(rec.AbilityId, out var cs))
+                {
+                    cs.Remaining = Math.Clamp(rec.RemainingCharges, 0, def.MaxCharges);
+                    cs.RechargeTicks = cs.Remaining < def.MaxCharges && def.CooldownTicks > 0
+                        ? Math.Max(0, rec.RechargeRemainingTicks)
+                        : 0;
+                }
             }
         }
 
@@ -667,6 +859,7 @@ public sealed class GameplayAbilitySystem
                 {
                     Definition = def,
                     InstanceSeq = act.InstanceSeq,
+                    TargetIds = act.TargetIds is null || act.TargetIds.Count == 0 ? [] : act.TargetIds.ToArray(),
                     Phase = act.Phase,
                     RemainingPhaseTicks = act.RemainingPhaseTicks,
                     ElapsedTicks = act.ElapsedTicks,
@@ -704,7 +897,7 @@ public sealed class GameplayAbilitySystem
         }
 
         var id = spec.Id.Trim();
-        var slot = new AttributeSlot
+        _attributes[id] = new AttributeSlot
         {
             Id = id,
             BaseValue = spec.BaseValue,
@@ -712,7 +905,6 @@ public sealed class GameplayAbilitySystem
             MaxValue = spec.MaxValue,
             MaxAttributeId = string.IsNullOrWhiteSpace(spec.MaxAttributeId) ? null : spec.MaxAttributeId.Trim(),
         };
-        _attributes[id] = slot;
     }
 
     private double ClampAttributeValue(AttributeSlot slot, double raw, bool isCurrentEval)
@@ -742,19 +934,36 @@ public sealed class GameplayAbilitySystem
 
     private int CancelByAnyTag(IReadOnlyList<string> targetTags)
     {
-        var canceled = 0;
-        var keys = _active.Keys.OrderBy(static k => k, StringComparer.Ordinal).ToArray();
-        foreach (var id in keys)
+        if (_active.Count == 0)
         {
+            return 0;
+        }
+
+        _scratchKeys.Clear();
+        foreach (var k in _active.Keys)
+        {
+            _scratchKeys.Add(k);
+        }
+
+        if (_scratchKeys.Count > 1)
+        {
+            _scratchKeys.Sort(StringComparer.Ordinal);
+        }
+
+        var canceled = 0;
+        for (var i = 0; i < _scratchKeys.Count; i++)
+        {
+            var id = _scratchKeys[i];
             if (!_active.TryGetValue(id, out var inst) || inst.Definition.Tags is null)
             {
                 continue;
             }
 
             var matched = false;
-            foreach (var tag in inst.Definition.Tags)
+            var tags = inst.Definition.Tags;
+            for (var t = 0; t < tags.Count; t++)
             {
-                if (ContainsTag(targetTags, tag))
+                if (ContainsTag(targetTags, tags[t]))
                 {
                     matched = true;
                     break;
@@ -781,7 +990,7 @@ public sealed class GameplayAbilitySystem
                 inst.Phase = AbilityPhase.Active;
                 inst.RemainingPhaseTicks = def.ActiveTicks;
                 PublishEvent(PhaseChangedEventTopic, new AbilityPhaseChangedEvent(def.Id, inst.InstanceSeq, oldPhase, AbilityPhase.Active));
-                EmitHitboxWindow(inst);
+                EmitExecutionWindow(inst);
                 return true;
             }
 
@@ -807,11 +1016,11 @@ public sealed class GameplayAbilitySystem
         return false;
     }
 
-    private void EmitHitboxWindow(ActiveInstance inst)
+    private void EmitExecutionWindow(ActiveInstance inst)
     {
         var def = inst.Definition;
-        PublishEvent(HitboxWindowEventTopic, new AbilityHitboxWindowEvent(def.Id, inst.InstanceSeq, def.ActiveTicks, def.CueId));
-        PublishCue(def.CueId, def.Id, inst.InstanceSeq, "hitbox_window");
+        PublishEvent(ExecutionWindowEventTopic, new AbilityExecutionWindowEvent(def.Id, inst.InstanceSeq, def.ActiveTicks, inst.TargetIds, def.CueId));
+        PublishCue(def.CueId, def.Id, inst.InstanceSeq, "execution_window", inst.TargetIds);
     }
 
     private void ApplyEffects(IReadOnlyList<AbilityAppliedEffectSpec>? specs)
@@ -827,9 +1036,9 @@ public sealed class GameplayAbilitySystem
             return;
         }
 
-        foreach (var eff in specs)
+        for (var i = 0; i < specs.Count; i++)
         {
-            fx.Apply(eff.EffectId, eff.DurationTicks);
+            fx.Apply(specs[i].EffectId, specs[i].DurationTicks);
         }
     }
 
@@ -848,14 +1057,14 @@ public sealed class GameplayAbilitySystem
         return null;
     }
 
-    private void PublishCue(string? cueId, string abilityId, long seq, string trigger)
+    private void PublishCue(string? cueId, string abilityId, long seq, string trigger, IReadOnlyList<string> targetIds)
     {
         if (string.IsNullOrWhiteSpace(cueId))
         {
             return;
         }
 
-        PublishEvent(CueEventTopic, new AbilityCueEvent(cueId.Trim(), abilityId, seq, trigger));
+        PublishEvent(CueEventTopic, new AbilityCueEvent(cueId.Trim(), abilityId, seq, trigger, targetIds));
     }
 
     private void PublishEvent<TPayload>(string topic, TPayload payload) =>
@@ -880,7 +1089,7 @@ public sealed class GameplayAbilitySystem
     }
 }
 
-/// <summary>模块化运行时下的跨品类类 UE GAS 能力适配器。</summary>
+/// <summary>模块化运行时下的通用能力系统适配器（支持瞬发/回合/动作/策略全品类）。</summary>
 public sealed class GameplayAbilityCapability : IGameCapability
 {
     public GameplayAbilityCapability(
