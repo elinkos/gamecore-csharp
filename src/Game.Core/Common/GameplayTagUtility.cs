@@ -32,22 +32,34 @@ internal static class GameplayTagUtility
 
     public static void ExpandSingleTag(string normalizedTag, IList<string> destination)
     {
+        if (string.IsNullOrEmpty(normalizedTag))
+        {
+            return;
+        }
+
         var start = 0;
+        string? lastAdded = null;
         while (start < normalizedTag.Length)
         {
             var dotIndex = normalizedTag.IndexOf('.', start);
             if (dotIndex < 0)
             {
-                destination.Add(normalizedTag);
                 break;
             }
 
-            if (dotIndex > 0)
+            if (dotIndex > start)
             {
-                destination.Add(normalizedTag[..dotIndex]);
+                var prefix = normalizedTag[..dotIndex];
+                destination.Add(prefix);
+                lastAdded = prefix;
             }
 
             start = dotIndex + 1;
+        }
+
+        if (!string.Equals(lastAdded, normalizedTag, StringComparison.Ordinal))
+        {
+            destination.Add(normalizedTag);
         }
     }
 
@@ -84,20 +96,21 @@ internal static class GameplayTagUtility
 
     private static void AddTagWithAncestors(string normalizedTag, List<string> result, HashSet<string> seen)
     {
+        if (string.IsNullOrEmpty(normalizedTag))
+        {
+            return;
+        }
+
         var start = 0;
         while (start < normalizedTag.Length)
         {
             var dotIndex = normalizedTag.IndexOf('.', start);
             if (dotIndex < 0)
             {
-                if (seen.Add(normalizedTag))
-                {
-                    result.Add(normalizedTag);
-                }
                 break;
             }
 
-            if (dotIndex > 0)
+            if (dotIndex > start)
             {
                 var prefix = normalizedTag[..dotIndex];
                 if (seen.Add(prefix))
@@ -107,6 +120,11 @@ internal static class GameplayTagUtility
             }
 
             start = dotIndex + 1;
+        }
+
+        if (seen.Add(normalizedTag))
+        {
+            result.Add(normalizedTag);
         }
     }
 }

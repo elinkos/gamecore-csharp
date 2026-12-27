@@ -20,13 +20,13 @@ public sealed class HttpOnlineService : IOnlineService, IDisposable
     private readonly IDiagnosticLogger _logger;
     private readonly IClock _clock;
     private readonly bool _ownsClient;
-    private bool _disposed;
+    private int _disposed;
 
     public HttpOnlineService(
         HttpOnlineServiceOptions options,
         IDiagnosticLogger? logger = null,
         IClock? clock = null)
-        : this(CreateClient(options.Normalize()), options, logger, ownsClient: true, clock)
+        : this(CreateClient(ValidateAndNormalize(options)), options, logger, ownsClient: true, clock)
     {
     }
 
@@ -67,7 +67,7 @@ public sealed class HttpOnlineService : IOnlineService, IDisposable
                 version.ServerVersion,
                 _clock.UtcNow);
         }
-        catch (Exception exception) when (IsRecoverable(exception))
+        catch (Exception exception) when (IsRecoverable(exception, cancellationToken))
         {
             _logger.Warning($"Online status request failed. {exception.Message}");
             return BuildUnavailableStatus(exception.Message);
@@ -85,7 +85,7 @@ public sealed class HttpOnlineService : IOnlineService, IDisposable
         {
             return await GetJsonAsync<OnlineCapabilities>("capabilities", cancellationToken);
         }
-        catch (Exception exception) when (IsRecoverable(exception))
+        catch (Exception exception) when (IsRecoverable(exception, cancellationToken))
         {
             _logger.Warning($"Online capabilities request failed. {exception.Message}");
             return OnlineCapabilities.Offline;
@@ -103,7 +103,7 @@ public sealed class HttpOnlineService : IOnlineService, IDisposable
         {
             return await GetJsonAsync<OnlineContentManifest>("manifest", cancellationToken);
         }
-        catch (Exception exception) when (IsRecoverable(exception))
+        catch (Exception exception) when (IsRecoverable(exception, cancellationToken))
         {
             _logger.Warning($"Online manifest request failed. {exception.Message}");
             return OnlineContentManifest.Empty;
@@ -136,7 +136,7 @@ public sealed class HttpOnlineService : IOnlineService, IDisposable
 
             return await ReadJsonAsync<OnlineAccountSession>(response, cancellationToken);
         }
-        catch (Exception exception) when (IsRecoverable(exception))
+        catch (Exception exception) when (IsRecoverable(exception, cancellationToken))
         {
             _logger.Warning($"Online account session request failed. {exception.Message}");
             return OnlineAccountSession.Offline(guestId, _clock.UtcNow);
@@ -176,7 +176,7 @@ public sealed class HttpOnlineService : IOnlineService, IDisposable
             var receipt = await ReadJsonAsync<OnlineBattleReportReceipt>(response, cancellationToken);
             return OnlineBattleReportSubmissionResult.Submitted(receipt);
         }
-        catch (Exception exception) when (IsRecoverable(exception))
+        catch (Exception exception) when (IsRecoverable(exception, cancellationToken))
         {
             _logger.Warning($"Online battle report submission failed. {exception.Message}");
             return OnlineBattleReportSubmissionResult.Unavailable(exception.Message);
@@ -220,7 +220,7 @@ public sealed class HttpOnlineService : IOnlineService, IDisposable
             var payload = await ReadJsonAsync<OnlineRewardsResponse>(response, cancellationToken);
             return payload.Rewards;
         }
-        catch (Exception exception) when (IsRecoverable(exception))
+        catch (Exception exception) when (IsRecoverable(exception, cancellationToken))
         {
             _logger.Warning($"Online rewards request failed. {exception.Message}");
             return [];
@@ -261,7 +261,7 @@ public sealed class HttpOnlineService : IOnlineService, IDisposable
             var receipt = await ReadJsonAsync<OnlineRewardClaimReceipt>(response, cancellationToken);
             return OnlineRewardClaimResult.Claimed(receipt);
         }
-        catch (Exception exception) when (IsRecoverable(exception))
+        catch (Exception exception) when (IsRecoverable(exception, cancellationToken))
         {
             _logger.Warning($"Online reward claim failed. {exception.Message}");
             return OnlineRewardClaimResult.Unavailable(exception.Message);
@@ -295,7 +295,7 @@ public sealed class HttpOnlineService : IOnlineService, IDisposable
             var payload = await ReadJsonAsync<OnlineCloudSaveListResponse>(response, cancellationToken);
             return payload.Saves;
         }
-        catch (Exception exception) when (IsRecoverable(exception))
+        catch (Exception exception) when (IsRecoverable(exception, cancellationToken))
         {
             _logger.Warning($"Online cloud save list request failed. {exception.Message}");
             return [];
@@ -339,7 +339,7 @@ public sealed class HttpOnlineService : IOnlineService, IDisposable
             var metadata = await ReadJsonAsync<OnlineCloudSaveMetadata>(response, cancellationToken);
             return OnlineCloudSaveUploadResult.Uploaded(metadata);
         }
-        catch (Exception exception) when (IsRecoverable(exception))
+        catch (Exception exception) when (IsRecoverable(exception, cancellationToken))
         {
             _logger.Warning($"Online cloud save upload failed. {exception.Message}");
             return OnlineCloudSaveUploadResult.Unavailable(exception.Message);
@@ -378,7 +378,7 @@ public sealed class HttpOnlineService : IOnlineService, IDisposable
 
             return await ReadJsonAsync<OnlineCloudSaveDownloadResult>(response, cancellationToken);
         }
-        catch (Exception exception) when (IsRecoverable(exception))
+        catch (Exception exception) when (IsRecoverable(exception, cancellationToken))
         {
             _logger.Warning($"Online cloud save download failed. {exception.Message}");
             return OnlineCloudSaveDownloadResult.Unavailable(exception.Message);
@@ -422,7 +422,7 @@ public sealed class HttpOnlineService : IOnlineService, IDisposable
             var entry = await ReadJsonAsync<OnlineLeaderboardEntry>(response, cancellationToken);
             return OnlineLeaderboardSubmitResult.Submitted(entry);
         }
-        catch (Exception exception) when (IsRecoverable(exception))
+        catch (Exception exception) when (IsRecoverable(exception, cancellationToken))
         {
             _logger.Warning($"Online leaderboard submission failed. {exception.Message}");
             return OnlineLeaderboardSubmitResult.Unavailable(exception.Message);
@@ -452,7 +452,7 @@ public sealed class HttpOnlineService : IOnlineService, IDisposable
 
             return await GetJsonAsync<OnlineLeaderboardPage>(query, cancellationToken);
         }
-        catch (Exception exception) when (IsRecoverable(exception))
+        catch (Exception exception) when (IsRecoverable(exception, cancellationToken))
         {
             _logger.Warning($"Online leaderboard request failed. {exception.Message}");
             return OnlineLeaderboardPage.Empty(boardId, _clock.UtcNow);
@@ -493,7 +493,7 @@ public sealed class HttpOnlineService : IOnlineService, IDisposable
 
             return await ReadJsonAsync<OnlineMailbox>(response, cancellationToken);
         }
-        catch (Exception exception) when (IsRecoverable(exception))
+        catch (Exception exception) when (IsRecoverable(exception, cancellationToken))
         {
             _logger.Warning($"Online mailbox request failed. {exception.Message}");
             return OnlineMailbox.EmptyAt(_clock.UtcNow);
@@ -532,7 +532,7 @@ public sealed class HttpOnlineService : IOnlineService, IDisposable
 
             return await ReadJsonAsync<OnlineMailActionResult>(response, cancellationToken);
         }
-        catch (Exception exception) when (IsRecoverable(exception))
+        catch (Exception exception) when (IsRecoverable(exception, cancellationToken))
         {
             _logger.Warning($"Online mail action failed. {exception.Message}");
             return OnlineMailActionResult.Unavailable(exception.Message);
@@ -554,7 +554,7 @@ public sealed class HttpOnlineService : IOnlineService, IDisposable
             var query = $"announcements?worldviewId={Uri.EscapeDataString(worldviewId.Trim())}";
             return await GetJsonAsync<OnlineAnnouncementFeed>(query, cancellationToken);
         }
-        catch (Exception exception) when (IsRecoverable(exception))
+        catch (Exception exception) when (IsRecoverable(exception, cancellationToken))
         {
             _logger.Warning($"Online announcements request failed. {exception.Message}");
             return OnlineAnnouncementFeed.Empty(worldviewId, _clock.UtcNow);
@@ -613,7 +613,7 @@ public sealed class HttpOnlineService : IOnlineService, IDisposable
 
     public void Dispose()
     {
-        if (_disposed)
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
         {
             return;
         }
@@ -622,16 +622,29 @@ public sealed class HttpOnlineService : IOnlineService, IDisposable
         {
             _httpClient.Dispose();
         }
-
-        _disposed = true;
     }
 
-    private static HttpClient CreateClient(HttpOnlineServiceOptions options) =>
-        new()
+    private static HttpOnlineServiceOptions ValidateAndNormalize(HttpOnlineServiceOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        return options.Normalize();
+    }
+
+    private static HttpClient CreateClient(HttpOnlineServiceOptions options)
+    {
+        var baseUrl = options.BaseUrl.TrimEnd('/') + "/";
+        if (!Uri.TryCreate(baseUrl, UriKind.Absolute, out var baseUri)
+            || (baseUri.Scheme != Uri.UriSchemeHttp && baseUri.Scheme != Uri.UriSchemeHttps))
         {
-            BaseAddress = new Uri(options.BaseUrl.TrimEnd('/') + "/", UriKind.Absolute),
+            throw new ArgumentException($"Online BaseUrl must be an absolute http/https URI: '{options.BaseUrl}'.", nameof(options));
+        }
+
+        return new()
+        {
+            BaseAddress = baseUri,
             Timeout = TimeSpan.FromMilliseconds(options.TimeoutMilliseconds),
         };
+    }
 
     private async ValueTask<T> GetJsonAsync<T>(string relativeUrl, CancellationToken cancellationToken)
     {
@@ -771,8 +784,10 @@ public sealed class HttpOnlineService : IOnlineService, IDisposable
         return OnlineStatus.Offline(message);
     }
 
-    private static bool IsRecoverable(Exception exception) =>
-        exception is HttpRequestException or TaskCanceledException or JsonException or InvalidOperationException;
+    private static bool IsRecoverable(Exception exception, CancellationToken cancellationToken) =>
+        exception is TaskCanceledException
+            ? !cancellationToken.IsCancellationRequested
+            : exception is HttpRequestException or JsonException or InvalidOperationException;
 
     internal sealed record OnlineVersionResponse(
         int SchemaVersion,

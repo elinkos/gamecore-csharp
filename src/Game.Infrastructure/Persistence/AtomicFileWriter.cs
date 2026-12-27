@@ -87,8 +87,9 @@ public static class AtomicFileWriter
                 }
                 catch
                 {
-                    // 换名失败：在同一把写锁内清理本次临时文件（删除失败不吞原始异常）。
+                    // 换名失败：在同一把写锁内清理本次临时文件（删除失败不吞原始异常），避免外层重复删除。
                     TryDeleteTempFile(tempPath);
+                    tempPath = string.Empty;
                     throw;
                 }
                 finally
@@ -99,8 +100,10 @@ public static class AtomicFileWriter
         }
         catch
         {
-            // 临时文件写入/Flush 阶段失败（尚未进入换名段）：清理本次临时文件后原样上抛。
-            TryDeleteTempFile(tempPath);
+            if (!string.IsNullOrEmpty(tempPath))
+            {
+                TryDeleteTempFile(tempPath);
+            }
             throw;
         }
     }

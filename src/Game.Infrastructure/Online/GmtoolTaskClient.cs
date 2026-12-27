@@ -25,6 +25,11 @@ public sealed class GmtoolTaskClient
     {
         _httpClient = httpClient ?? throw new ArgumentNullException(nameof(httpClient));
         _options = (options ?? throw new ArgumentNullException(nameof(options))).Normalize();
+        if (!Uri.TryCreate(_options.BaseUrl, UriKind.Absolute, out var baseUri)
+            || (baseUri.Scheme != Uri.UriSchemeHttp && baseUri.Scheme != Uri.UriSchemeHttps))
+        {
+            throw new ArgumentException($"Gmtool BaseUrl must be an absolute http/https URI: '{_options.BaseUrl}'.", nameof(options));
+        }
     }
 
     public async ValueTask<GmtoolTaskPage> ListTasksAsync(
@@ -33,6 +38,15 @@ public sealed class GmtoolTaskClient
         int pageSize = 50,
         CancellationToken cancellationToken = default)
     {
+        if (page < 1)
+        {
+            throw new ArgumentOutOfRangeException(nameof(page), page, "Page must be >= 1.");
+        }
+
+        if (pageSize is < 1 or > 1000)
+        {
+            throw new ArgumentOutOfRangeException(nameof(pageSize), pageSize, "PageSize must be in [1, 1000].");
+        }
         var query = $"page={page}&page_size={pageSize}";
         if (!string.IsNullOrWhiteSpace(category))
         {
@@ -123,7 +137,10 @@ public sealed class GmtoolTaskClient
         CancellationToken cancellationToken)
     {
         using var request = new HttpRequestMessage(method, _options.BaseUrl + path);
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _options.AccessToken);
+        if (!string.IsNullOrWhiteSpace(_options.AccessToken))
+        {
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _options.AccessToken);
+        }
         if (body is not null)
         {
             if (requestTypeInfo is null)
@@ -141,7 +158,8 @@ public sealed class GmtoolTaskClient
         var payload = await response.Content.ReadAsStringAsync(cancellationToken);
         if (!response.IsSuccessStatusCode)
         {
-            throw new HttpRequestException($"gmtool task request failed with {(int)response.StatusCode}: {payload}");
+            var snippet = payload.Length > 512 ? payload[..512] + "...(truncated)" : payload;
+            throw new HttpRequestException($"gmtool task request failed with {(int)response.StatusCode}: {snippet}");
         }
 
         return JsonSerializer.Deserialize(payload, responseTypeInfo)

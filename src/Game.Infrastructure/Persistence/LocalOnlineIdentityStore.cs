@@ -29,7 +29,7 @@ public sealed class LocalOnlineIdentityStore
 		_storage = storage;
 		_identityPath = string.IsNullOrWhiteSpace(logicalPath)
 			? DefaultIdentityPath
-			: logicalPath.Trim();
+			: PersistencePath.NormalizeRelativePath(logicalPath, nameof(logicalPath));
 		_logger = logger ?? NullDiagnosticLogger.Instance;
 	}
 
@@ -39,9 +39,25 @@ public sealed class LocalOnlineIdentityStore
 		string? logicalPath = null) =>
 		new(storage, logger, logicalPath);
 
+	private enum IdentityLoadStatus
+	{
+		Success,
+		NotFound,
+		Invalid,
+		TransientIoExhausted,
+	}
+
 	public OnlineIdentityState LoadOrCreate(DateTimeOffset nowUtc)
 	{
-		var identity = TryLoad(out var record) && record is not null
+		var status = TryLoadInternal(out var record, out var ioError);
+		if (status == IdentityLoadStatus.TransientIoExhausted)
+		{
+			throw new IOException(
+				$"Unable to read online identity '{DescribeLocation()}' after transient IO retries; refusing to overwrite existing identity.",
+				ioError);
+		}
+
+		var identity = status == IdentityLoadStatus.Success && record is not null
 			? OnlineIdentityState.Restore(record, nowUtc)
 			: OnlineIdentityState.CreateNew(nowUtc);
 
@@ -60,21 +76,26 @@ public sealed class LocalOnlineIdentityStore
 		return location;
 	}
 
-	public bool TryLoad(out OnlineIdentityRecord? identity)
+	public bool TryLoad(out OnlineIdentityRecord? identity) =>
+		TryLoadInternal(out identity, out _) == IdentityLoadStatus.Success;
+
+	private IdentityLoadStatus TryLoadInternal(out OnlineIdentityRecord? identity, out Exception? ioError)
 	{
 		var location = DescribeLocation();
 		var readStatus = _storage.TryReadAllText(_identityPath, out var json, out var readException);
 		if (readStatus == PersistenceReadStatus.NotFound)
 		{
 			identity = null;
-			return false;
+			ioError = null;
+			return IdentityLoadStatus.NotFound;
 		}
 
 		if (readStatus == PersistenceReadStatus.TransientIoExhausted || json is null)
 		{
 			_logger.Warning($"Online identity read failed: {location}. {readException?.Message}");
 			identity = null;
-			return false;
+			ioError = readException;
+			return IdentityLoadStatus.TransientIoExhausted;
 		}
 
 		try
@@ -84,7 +105,8 @@ public sealed class LocalOnlineIdentityStore
 			{
 				_logger.Warning($"Online identity could not be deserialized: {location}");
 				identity = null;
-				return false;
+				ioError = null;
+				return IdentityLoadStatus.Invalid;
 			}
 
 			if (loadedIdentity.Version != OnlineIdentityRecord.CurrentVersion ||
@@ -93,18 +115,21 @@ public sealed class LocalOnlineIdentityStore
 				_logger.Warning(
 					$"Online identity is invalid or unsupported. Falling back to a new guest identity. Path: {location}");
 				identity = null;
-				return false;
+				ioError = null;
+				return IdentityLoadStatus.Invalid;
 			}
 
 			_logger.Info($"Loaded online identity from '{location}'.");
 			identity = loadedIdentity;
-			return true;
+			ioError = null;
+			return IdentityLoadStatus.Success;
 		}
-		catch (Exception exception)
+		catch (Exception exception) when (exception is JsonException or NotSupportedException)
 		{
 			_logger.Warning($"Online identity read failed: {location}. {exception.Message}");
 			identity = null;
-			return false;
+			ioError = exception;
+			return IdentityLoadStatus.Invalid;
 		}
 	}
 

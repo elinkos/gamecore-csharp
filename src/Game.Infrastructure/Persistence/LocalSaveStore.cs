@@ -149,14 +149,12 @@ public sealed class LocalSaveStore
 
 	public LocalSaveSlotSummary GetSlotSummary(int slotIndex)
 	{
-		if (!HasSave(slotIndex))
-		{
-			return new LocalSaveSlotSummary(slotIndex);
-		}
-
+		ValidateSlotIndex(slotIndex);
 		if (!TryReadEnvelope(slotIndex, out var envelope, out var failureReason) || envelope is null)
 		{
-			return new LocalSaveSlotSummary(slotIndex, HasSave: true, FailureReason: failureReason);
+			return failureReason == LocalSaveReadFailureReason.MissingFile
+				? new LocalSaveSlotSummary(slotIndex)
+				: new LocalSaveSlotSummary(slotIndex, HasSave: true, FailureReason: failureReason);
 		}
 
 		return BuildSummary(slotIndex, envelope);
@@ -164,14 +162,11 @@ public sealed class LocalSaveStore
 
 	public LocalSaveSlotSummary GetAutoSaveSummary()
 	{
-		if (!_storage.Exists(AutoSavePath))
-		{
-			return new LocalSaveSlotSummary(AutoSaveSlotIndex, Title: "自动存档");
-		}
-
 		if (!TryReadEnvelope(AutoSavePath, out var envelope, out var failureReason) || envelope is null)
 		{
-			return new LocalSaveSlotSummary(AutoSaveSlotIndex, HasSave: true, Title: "自动存档", FailureReason: failureReason);
+			return failureReason == LocalSaveReadFailureReason.MissingFile
+				? new LocalSaveSlotSummary(AutoSaveSlotIndex, Title: "自动存档")
+				: new LocalSaveSlotSummary(AutoSaveSlotIndex, HasSave: true, Title: "自动存档", FailureReason: failureReason);
 		}
 
 		return BuildSummary(AutoSaveSlotIndex, envelope) with

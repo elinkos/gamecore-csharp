@@ -85,13 +85,13 @@ public sealed class InputPredictionBuffer<TInput>
 
     public int Acknowledge(uint ackSequence)
     {
-        if (ackSequence > LastAcknowledgedSequence)
+        if (unchecked((int)(ackSequence - LastAcknowledgedSequence)) > 0)
         {
             LastAcknowledgedSequence = ackSequence;
         }
 
         var removed = 0;
-        while (_count > 0 && _ring[_head].Sequence <= ackSequence)
+        while (_count > 0 && unchecked((int)(_ring[_head].Sequence - ackSequence)) <= 0)
         {
             _ring[_head] = default;
             _head = (_head + 1) % _ring.Length;
@@ -122,6 +122,17 @@ public sealed class InputPredictionBuffer<TInput>
         float smoothBlend = 0.25f)
     {
         ArgumentNullException.ThrowIfNull(stepInput);
+        if (float.IsNaN(snapThreshold) || float.IsInfinity(snapThreshold) || snapThreshold < 0f)
+        {
+            throw new ArgumentOutOfRangeException(nameof(snapThreshold), "SnapThreshold must be finite non-negative.");
+        }
+
+        if (float.IsNaN(smoothBlend) || float.IsInfinity(smoothBlend))
+        {
+            throw new ArgumentOutOfRangeException(nameof(smoothBlend), "SmoothBlend must be finite.");
+        }
+
+        var clampedBlend = Math.Clamp(smoothBlend, 0f, 1f);
         Acknowledge(ackSequence);
 
         var replayed = authoritativePosition;
@@ -139,7 +150,7 @@ public sealed class InputPredictionBuffer<TInput>
 
         var blended = errSq < 1e-6f
             ? replayed
-            : NetVec3.Lerp(currentPredictedPosition, replayed, smoothBlend);
+            : NetVec3.Lerp(currentPredictedPosition, replayed, clampedBlend);
         return new ReconciliationResult(blended, Snapped: false, _count, err);
     }
 
@@ -200,6 +211,11 @@ public sealed class EntitySnapshotInterpolator
 
     public void Ingest(RemoteEntitySnapshot snapshot)
     {
+        if (double.IsNaN(snapshot.ServerTimeSeconds) || double.IsInfinity(snapshot.ServerTimeSeconds))
+        {
+            throw new ArgumentOutOfRangeException(nameof(snapshot), "ServerTimeSeconds must be finite.");
+        }
+
         if (!_entities.TryGetValue(snapshot.EntityId, out var list))
         {
             list = new List<RemoteEntitySnapshot>(_maxSnapshotsPerEntity);
@@ -245,6 +261,11 @@ public sealed class EntitySnapshotInterpolator
 
     public bool TrySample(uint entityId, double renderServerTimeSeconds, out InterpolatedEntityState state)
     {
+        if (double.IsNaN(renderServerTimeSeconds) || double.IsInfinity(renderServerTimeSeconds))
+        {
+            throw new ArgumentOutOfRangeException(nameof(renderServerTimeSeconds), "RenderServerTimeSeconds must be finite.");
+        }
+
         if (!_entities.TryGetValue(entityId, out var list) || list.Count == 0)
         {
             state = default;
@@ -285,13 +306,14 @@ public sealed class EntitySnapshotInterpolator
                 return true;
             }
 
-            var extraDt = (float)Math.Min(dtSinceLast, _maxExtrapolationSeconds);
-            var velocity = (last.Position - prev.Position) * (1.0f / (float)span);
-            var extrapPos = last.Position + velocity * extraDt;
+            var extraDt = Math.Min(dtSinceLast, _maxExtrapolationSeconds);
+            var ratio = (float)(extraDt / span);
+            var extrapPos = last.Position + (last.Position - prev.Position) * ratio;
+            var extrapYaw = LerpAngleRadians(prev.YawRadians, last.YawRadians, 1f + ratio);
             state = new InterpolatedEntityState(
                 entityId,
                 extrapPos,
-                last.YawRadians,
+                extrapYaw,
                 last.StateFlags,
                 last.CurrentHp,
                 last.MaxHp,
@@ -330,9 +352,14 @@ public sealed class EntitySnapshotInterpolator
 
     public int PruneStale(double currentServerTimeSeconds, double maxSilentSeconds)
     {
-        if (maxSilentSeconds < 0)
+        if (double.IsNaN(currentServerTimeSeconds) || double.IsInfinity(currentServerTimeSeconds))
         {
-            throw new ArgumentOutOfRangeException(nameof(maxSilentSeconds), "MaxSilentSeconds cannot be negative.");
+            throw new ArgumentOutOfRangeException(nameof(currentServerTimeSeconds), "CurrentServerTimeSeconds must be finite.");
+        }
+
+        if (double.IsNaN(maxSilentSeconds) || double.IsInfinity(maxSilentSeconds) || maxSilentSeconds < 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(maxSilentSeconds), "MaxSilentSeconds must be finite non-negative.");
         }
 
         List<uint>? toRemove = null;
@@ -421,15 +448,23 @@ public sealed class NetworkSyncCapability : IGameCapability
         ArgumentNullException.ThrowIfNull(transport);
         Transport = transport;
         Options = options ?? new NetworkSyncOptions();
-        if (Options.InterpolationDelaySeconds < 0)
+        if (double.IsNaN(Options.InterpolationDelaySeconds) || double.IsInfinity(Options.InterpolationDelaySeconds) || Options.InterpolationDelaySeconds < 0)
         {
-            throw new ArgumentOutOfRangeException(nameof(options), "InterpolationDelaySeconds cannot be negative.");
+            throw new ArgumentOutOfRangeException(nameof(options), "InterpolationDelaySeconds must be finite non-negative.");
+        }
+
+        if (double.IsNaN(Options.MaxExtrapolationSeconds) || double.IsInfinity(Options.MaxExtrapolationSeconds) || Options.MaxExtrapolationSeconds < 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(options), "MaxExtrapolationSeconds must be finite non-negative.");
         }
 
         RemoteEntities = new EntitySnapshotInterpolator(
             Options.MaxSnapshotsPerEntity,
             Options.MaxExtrapolationSeconds);
     }
+
+    private readonly Dictionary<int, string> _channelTopics = new();
+    private int _pollDepth;
 
     public string Id => DefaultCapabilityId;
     public int SchemaVersion => 1;
@@ -445,6 +480,7 @@ public sealed class NetworkSyncCapability : IGameCapability
 
     public void Setup(ModularRuntimeContext context)
     {
+        ArgumentNullException.ThrowIfNull(context);
         _context = context;
         context.RegisterService(this);
         context.RegisterService(Transport);
@@ -457,6 +493,8 @@ public sealed class NetworkSyncCapability : IGameCapability
     {
         Transport.Disconnect(reason);
         RemoteEntities.Clear();
+        LocalSimulationSeconds = 0.0;
+        _serverClockOffsetSeconds = 0.0;
     }
 
     public bool SendUnreliable(int channel, ReadOnlyMemory<byte> payload) =>
@@ -467,6 +505,11 @@ public sealed class NetworkSyncCapability : IGameCapability
 
     public void AlignServerClock(double authoritativeServerTimeSeconds)
     {
+        if (double.IsNaN(authoritativeServerTimeSeconds) || double.IsInfinity(authoritativeServerTimeSeconds))
+        {
+            throw new ArgumentOutOfRangeException(nameof(authoritativeServerTimeSeconds), "AuthoritativeServerTimeSeconds must be finite.");
+        }
+
         _serverClockOffsetSeconds = authoritativeServerTimeSeconds - LocalSimulationSeconds;
     }
 
@@ -493,33 +536,48 @@ public sealed class NetworkSyncCapability : IGameCapability
         }
 
         LocalSimulationSeconds += deltaSeconds;
-        _pollScratch.Clear();
-        var received = Transport.Poll(_pollScratch);
-        if (received == 0)
+        var buffer = _pollDepth == 0 ? _pollScratch : new List<NetworkPacket>(8);
+        _pollDepth++;
+        try
         {
-            return 0;
-        }
-
-        for (var i = 0; i < _pollScratch.Count; i++)
-        {
-            var packet = _pollScratch[i];
-            if (_channelHandlers.TryGetValue(packet.Channel, out var handlers) && handlers.Count > 0)
+            buffer.Clear();
+            var received = Transport.Poll(buffer);
+            if (received == 0)
             {
-                var snapshot = handlers.ToArray();
-                foreach (var entry in snapshot)
+                return 0;
+            }
+
+            for (var i = 0; i < buffer.Count; i++)
+            {
+                var packet = buffer[i];
+                if (_channelHandlers.TryGetValue(packet.Channel, out var handlers) && handlers.Count > 0)
                 {
-                    entry.Handler(packet);
+                    var snapshot = handlers.ToArray();
+                    foreach (var entry in snapshot)
+                    {
+                        entry.Handler(packet);
+                    }
+                }
+
+                if (_context is not null)
+                {
+                    _context.Events.Publish(PacketReceivedEventTopic, packet);
+                    if (!_channelTopics.TryGetValue(packet.Channel, out var channelTopic))
+                    {
+                        channelTopic = $"net.channel.{packet.Channel}";
+                        _channelTopics[packet.Channel] = channelTopic;
+                    }
+
+                    _context.Events.Publish(channelTopic, packet);
                 }
             }
 
-            if (_context is not null)
-            {
-                _context.Events.Publish(PacketReceivedEventTopic, packet);
-                _context.Events.Publish($"net.channel.{packet.Channel}", packet);
-            }
+            return received;
         }
-
-        return received;
+        finally
+        {
+            _pollDepth--;
+        }
     }
 
     public void Teardown(ModularRuntimeContext context)

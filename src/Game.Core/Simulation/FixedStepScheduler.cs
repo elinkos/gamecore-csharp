@@ -135,17 +135,32 @@ public sealed class FixedStepScheduler
             return new FixedStepAdvanceResult(0, CurrentTick, false, []);
         }
 
-        AccumulatorSeconds += deltaSeconds * TimeScale;
+        var scaled = deltaSeconds * TimeScale;
+        if (double.IsNaN(scaled) || double.IsInfinity(scaled))
+        {
+            AccumulatorSeconds = 0.0;
+            return new FixedStepAdvanceResult(0, CurrentTick, true, []);
+        }
+
+        var nextAccumulator = AccumulatorSeconds + scaled;
+        if (double.IsNaN(nextAccumulator) || double.IsInfinity(nextAccumulator))
+        {
+            AccumulatorSeconds = 0.0;
+            return new FixedStepAdvanceResult(0, CurrentTick, true, []);
+        }
+
+        AccumulatorSeconds = nextAccumulator;
         var executed = 0;
         var clamped = false;
-        var fired = new List<string>();
+        List<string>? fired = null;
+        var epsilon = Math.Min(1e-12, _stepDurationSeconds * 1e-9);
 
-        while (AccumulatorSeconds + 1e-12 >= _stepDurationSeconds)
+        while (AccumulatorSeconds + epsilon >= _stepDurationSeconds)
         {
             if (executed >= _maxSubStepsPerFrame)
             {
                 // 丢弃多余累积，防止切后台或卡顿恢复时发生螺旋卡死。
-                AccumulatorSeconds = AccumulatorSeconds % _stepDurationSeconds;
+                AccumulatorSeconds %= _stepDurationSeconds;
                 clamped = true;
                 break;
             }
@@ -155,15 +170,30 @@ public sealed class FixedStepScheduler
             executed++;
 
             onFixedTick?.Invoke(CurrentTick);
-            FireDueTasks(CurrentTick, fired, onTaskFired);
+            FireDueTasks(CurrentTick, ref fired, onTaskFired);
         }
 
-        return new FixedStepAdvanceResult(executed, CurrentTick, clamped, fired);
+        return new FixedStepAdvanceResult(executed, CurrentTick, clamped, fired is null ? [] : fired);
     }
 
-    private void FireDueTasks(long tick, List<string> firedLog, Action<string, long>? onTaskFired)
+    private void FireDueTasks(long tick, ref List<string>? firedLog, Action<string, long>? onTaskFired)
     {
         if (_tasks.Count == 0)
+        {
+            return;
+        }
+
+        var hasDue = false;
+        foreach (var task in _tasks.Values)
+        {
+            if (task.DueTick <= tick)
+            {
+                hasDue = true;
+                break;
+            }
+        }
+
+        if (!hasDue)
         {
             return;
         }
@@ -177,6 +207,12 @@ public sealed class FixedStepScheduler
 
         foreach (var task in due)
         {
+            // 重入保护：回调中若已取消或重排该任务 ID，跳过旧快照条目
+            if (!_tasks.TryGetValue(task.TaskId, out var current) || !ReferenceEquals(current, task))
+            {
+                continue;
+            }
+
             if (task.IntervalTicks > 0)
             {
                 task.DueTick = checked(tick + task.IntervalTicks);
@@ -186,6 +222,7 @@ public sealed class FixedStepScheduler
                 _tasks.Remove(task.TaskId);
             }
 
+            firedLog ??= [];
             firedLog.Add(task.TaskId);
             onTaskFired?.Invoke(task.TaskId, tick);
         }
@@ -199,6 +236,7 @@ public sealed class FixedStepScheduler
             IsPaused,
             _tasks.Values
                 .OrderBy(static t => t.DueTick)
+                .ThenByDescending(static t => t.Priority)
                 .ThenBy(static t => t.TaskId, StringComparer.Ordinal)
                 .Select(static t => new FixedStepScheduledTaskRecord(t.TaskId, t.DueTick, t.IntervalTicks, t.Priority))
                 .ToArray());
@@ -221,27 +259,33 @@ public sealed class FixedStepScheduler
             throw new ArgumentOutOfRangeException(nameof(snapshot), "Snapshot TimeScale must be non-negative and finite.");
         }
 
-        CurrentTick = snapshot.CurrentTick;
-        AccumulatorSeconds = snapshot.AccumulatorSeconds;
-        TimeScale = snapshot.TimeScale;
-        IsPaused = snapshot.IsPaused;
-        _tasks.Clear();
-
+        var staged = new Dictionary<string, ScheduledTask>(StringComparer.Ordinal);
+        ArgumentNullException.ThrowIfNull(snapshot.Tasks);
         foreach (var task in snapshot.Tasks)
         {
-            if (string.IsNullOrWhiteSpace(task.TaskId) || task.DueTick < 0 || task.IntervalTicks < 0)
+            if (task is null || string.IsNullOrWhiteSpace(task.TaskId) || task.DueTick < 0 || task.IntervalTicks < 0)
             {
                 throw new InvalidOperationException("FixedStepSnapshot contains an invalid scheduled task.");
             }
 
             var id = task.TaskId.Trim();
-            _tasks[id] = new ScheduledTask
+            staged[id] = new ScheduledTask
             {
                 TaskId = id,
                 DueTick = task.DueTick,
                 IntervalTicks = task.IntervalTicks,
                 Priority = task.Priority,
             };
+        }
+
+        CurrentTick = snapshot.CurrentTick;
+        AccumulatorSeconds = snapshot.AccumulatorSeconds;
+        TimeScale = snapshot.TimeScale;
+        IsPaused = snapshot.IsPaused;
+        _tasks.Clear();
+        foreach (var pair in staged)
+        {
+            _tasks[pair.Key] = pair.Value;
         }
     }
 

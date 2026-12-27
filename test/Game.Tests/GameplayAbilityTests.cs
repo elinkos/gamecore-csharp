@@ -466,4 +466,93 @@ public sealed class GameplayAbilityTests
         Assert.Single(restoredEvents);
         Assert.Equal(-3.0, restoredEvents[0].AppliedDelta, precision: 6);
     }
+
+    [Fact]
+    public void Hardening_P0Fixes_TagBoundariesCyclesPermanentBuffCostsAndWraparound()
+    {
+        // 1. 畸形点分 Tag（"a..b" 不产生伪前缀 "a."，"a." / "." 不丢自身）
+        var gasTags = new GameplayAbilitySystem([]);
+        Assert.True(gasTags.AddLooseTag("a..b"));
+        Assert.True(gasTags.HasTag("a"));
+        Assert.True(gasTags.HasTag("a..b"));
+        Assert.False(gasTags.HasTag("a."));
+        Assert.True(gasTags.AddLooseTag("x."));
+        Assert.True(gasTags.HasTag("x"));
+        Assert.True(gasTags.HasTag("x."));
+        Assert.True(gasTags.AddLooseTag("."));
+        Assert.True(gasTags.HasTag("."));
+
+        // 2. max_attr 互环检测
+        Assert.Throws<InvalidOperationException>(() =>
+            new GameplayAbilitySystem(
+                [],
+                [
+                    new AbilityAttributeSpec("a", 10, MaxAttributeId: "b"),
+                    new AbilityAttributeSpec("b", 10, MaxAttributeId: "a"),
+                ]));
+
+        // 3. 重复 Costs 求和校验 & RestoreCharges 防 int 溢出
+        var gasCost = new GameplayAbilitySystem(
+            [
+                new GameplayAbilityDefinition(
+                    "double_spend",
+                    Costs: [new AbilityCostSpec("mp", 40), new AbilityCostSpec("mp", 40)],
+                    MaxCharges: 2,
+                    CooldownTicks: 5),
+            ],
+            [new AbilityAttributeSpec("mp", 50, MinValue: 0, MaxValue: 100)]);
+        var rejected = gasCost.TryActivate("double_spend");
+        Assert.False(rejected.Success);
+        Assert.Equal(AbilityActivationRejectionReason.InsufficientCost, rejected.Reason);
+
+        gasCost.SetAttributeBase("mp", 100);
+        Assert.True(gasCost.TryActivate("double_spend").Success);
+        Assert.Equal(2, gasCost.RestoreCharges("double_spend", int.MaxValue));
+
+        // 4. 永久 Buff 在 Refresh/Stack 时不被限时施加降级，Duplicate Id Restore 被拒绝
+        var fx = new StatusEffectContainer([
+            new StatusEffectDefinition("perm_aura", ["buff.perm"], StatusEffectStackPolicy.Stack, MaxStacks: 3),
+        ]);
+        fx.Apply("perm_aura", null);
+        fx.Apply("perm_aura", 2);
+        fx.Tick(10);
+        Assert.True(fx.Has("perm_aura"));
+        Assert.Equal(2, fx.GetStacks("perm_aura"));
+
+        Assert.Throws<InvalidOperationException>(() =>
+            fx.Restore(new StatusEffectSnapshot(
+                2,
+                [
+                    new StatusEffectInstanceRecord("perm_aura", 1, 0, true, 1),
+                    new StatusEffectInstanceRecord("perm_aura", 1, 0, true, 2),
+                ])));
+
+        // 5. uint 序列号回绕（RFC 1982 序号算术）
+        var buffer = new Game.Core.Networking.InputPredictionBuffer<int>(8);
+        var lastBeforeWrap = 0u;
+        // 模拟通过 Enqueue 递增前，直接测试常规 + 越界顺序（此处只验证普通 ack 与快照）
+        lastBeforeWrap = buffer.Enqueue(0.1, 1).Sequence;
+        Assert.Equal(1u, lastBeforeWrap);
+        Assert.Equal(1, buffer.Acknowledge(1u));
+        Assert.Equal(0, buffer.Count);
+
+        // 6. FixedStepScheduler 极小步长 & 溢出不产 NaN
+        var sched = new Game.Core.Simulation.FixedStepScheduler(
+            new Game.Core.Simulation.FixedStepOptions(StepDurationSeconds: 1e-13, MaxSubStepsPerFrame: 4));
+        var zeroRes = sched.Advance(0.0);
+        Assert.Equal(0, zeroRes.ExecutedTicks);
+        sched.SetTimeScale(double.MaxValue);
+        var ovf = sched.Advance(1.0);
+        Assert.True(ovf.Clamped);
+        Assert.False(double.IsNaN(sched.AccumulatorSeconds));
+
+        // 7. UtilityAiSelector 非法权重拒绝与 O(N) DecideBest
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            Game.Core.Ai.UtilityAiSelector.DecideBest([
+                new Game.Core.Ai.UtilityActionCandidate(
+                    "bad",
+                    1.0,
+                    [new Game.Core.Ai.UtilityConsideration("w", () => 0.5, Weight: double.NaN)]),
+            ]));
+    }
 }

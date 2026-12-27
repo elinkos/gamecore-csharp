@@ -67,9 +67,10 @@ public sealed class LoopbackNetworkTransport : INetworkTransport
         _clock = clock ?? SystemClock.Instance;
         _random = random ?? SystemRandomService.Instance;
         var opts = options ?? new LoopbackNetworkOptions();
-        if (double.IsNaN(opts.OneWayLatencySeconds) || double.IsInfinity(opts.OneWayLatencySeconds) || opts.OneWayLatencySeconds < 0)
+        if (double.IsNaN(opts.OneWayLatencySeconds) || double.IsInfinity(opts.OneWayLatencySeconds) ||
+            opts.OneWayLatencySeconds < 0 || opts.OneWayLatencySeconds > 1_000_000.0)
         {
-            throw new ArgumentOutOfRangeException(nameof(options), "OneWayLatencySeconds must be finite non-negative.");
+            throw new ArgumentOutOfRangeException(nameof(options), "OneWayLatencySeconds must be finite in [0, 1000000].");
         }
 
         if (double.IsNaN(opts.UnreliableDropRate) || double.IsInfinity(opts.UnreliableDropRate) ||
@@ -108,6 +109,16 @@ public sealed class LoopbackNetworkTransport : INetworkTransport
             throw new ArgumentException("Cannot link loopback transport to itself.", nameof(peer));
         }
 
+        if (_peer is not null && !ReferenceEquals(_peer, peer) && ReferenceEquals(_peer._peer, this))
+        {
+            _peer._peer = null;
+        }
+
+        if (peer._peer is not null && !ReferenceEquals(peer._peer, this) && ReferenceEquals(peer._peer._peer, peer))
+        {
+            peer._peer._peer = null;
+        }
+
         _peer = peer;
         peer._peer = this;
     }
@@ -115,10 +126,12 @@ public sealed class LoopbackNetworkTransport : INetworkTransport
     public void Connect(string endpoint)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(endpoint);
+        _inbox.Clear();
         Endpoint = endpoint.Trim();
         State = NetworkConnectionState.Connected;
         if (_peer is not null && _peer.State == NetworkConnectionState.Disconnected)
         {
+            _peer._inbox.Clear();
             _peer.Endpoint = Endpoint;
             _peer.State = NetworkConnectionState.Connected;
         }
@@ -127,7 +140,14 @@ public sealed class LoopbackNetworkTransport : INetworkTransport
     public void Disconnect(string? reason = null)
     {
         State = NetworkConnectionState.Disconnected;
+        Endpoint = null;
         _inbox.Clear();
+        if (_peer is not null && _peer.State == NetworkConnectionState.Connected)
+        {
+            _peer.State = NetworkConnectionState.Disconnected;
+            _peer.Endpoint = null;
+            _peer._inbox.Clear();
+        }
     }
 
     public bool Send(int channel, NetworkDeliveryMode delivery, ReadOnlyMemory<byte> payload)
@@ -139,7 +159,7 @@ public sealed class LoopbackNetworkTransport : INetworkTransport
 
         if (delivery == NetworkDeliveryMode.UnreliableSequenced && _dropRate > 0.0)
         {
-            var roll = _random.Next(0, 10_000) / 10_000.0;
+            var roll = _random.Next(0, 1_000_000) / 1_000_000.0;
             if (roll < _dropRate)
             {
                 return true;

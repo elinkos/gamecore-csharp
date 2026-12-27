@@ -53,20 +53,34 @@ internal static class PathReadWriteLock
         int maxRetries = 5,
         int retryDelayMilliseconds = 15)
     {
-        using (AcquireRead(path))
+        if (maxRetries < 0)
         {
-            if (!File.Exists(path))
-            {
-                content = null;
-                ioException = null;
-                return LockedReadStatus.NotFound;
-            }
+            throw new ArgumentOutOfRangeException(nameof(maxRetries), "MaxRetries cannot be negative.");
+        }
 
+        if (retryDelayMilliseconds < 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(retryDelayMilliseconds), "RetryDelayMilliseconds cannot be negative.");
+        }
+
+        // 重试退避放在读锁之外，避免瞬态分享冲突期间阻塞同路径写锁
+        for (var attempt = 0; ; attempt++)
+        {
             try
             {
-                content = ReadTextWithTransientRetry(path, maxRetries, retryDelayMilliseconds);
-                ioException = null;
-                return LockedReadStatus.Success;
+                using (AcquireRead(path))
+                {
+                    if (!File.Exists(path))
+                    {
+                        content = null;
+                        ioException = null;
+                        return LockedReadStatus.NotFound;
+                    }
+
+                    content = File.ReadAllText(path);
+                    ioException = null;
+                    return LockedReadStatus.Success;
+                }
             }
             catch (IOException exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
             {
@@ -74,11 +88,19 @@ internal static class PathReadWriteLock
                 ioException = exception;
                 return LockedReadStatus.NotFound;
             }
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            catch (Exception exception) when (IsTransientReadFailure(exception))
             {
-                content = null;
-                ioException = exception;
-                return LockedReadStatus.TransientIoExhausted;
+                if (attempt >= maxRetries)
+                {
+                    content = null;
+                    ioException = exception;
+                    return LockedReadStatus.TransientIoExhausted;
+                }
+            }
+
+            if (retryDelayMilliseconds > 0)
+            {
+                Thread.Sleep(retryDelayMilliseconds);
             }
         }
     }
@@ -88,24 +110,6 @@ internal static class PathReadWriteLock
 
     /// <summary>取得 <paramref name="path"/> 的写锁；释放返回的租约即退出写锁。</summary>
     internal static Lease AcquireWrite(string path) => Acquire(path, write: true);
-
-    private static string ReadTextWithTransientRetry(
-        string absolutePath,
-        int maxRetries,
-        int retryDelayMilliseconds)
-    {
-        for (var attempt = 0; ; attempt++)
-        {
-            try
-            {
-                return File.ReadAllText(absolutePath);
-            }
-            catch (Exception exception) when (attempt < maxRetries && IsTransientReadFailure(exception))
-            {
-                Thread.Sleep(retryDelayMilliseconds);
-            }
-        }
-    }
 
     private static bool IsTransientReadFailure(Exception exception) =>
         exception is UnauthorizedAccessException

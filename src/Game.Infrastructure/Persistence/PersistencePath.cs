@@ -37,6 +37,16 @@ internal static class PersistencePath
                 continue;
             }
 
+            if (segment.Contains(':')
+                || segment.EndsWith('.')
+                || segment.EndsWith(' ')
+                || IsWindowsReservedDeviceName(segment))
+            {
+                throw new ArgumentException(
+                    $"Logical path '{logicalPath}' contains an invalid or reserved segment '{segment}'.",
+                    paramName);
+            }
+
             canonical.Add(segment);
         }
 
@@ -48,5 +58,24 @@ internal static class PersistencePath
         }
 
         return string.Join('/', canonical);
+    }
+
+    private static bool IsWindowsReservedDeviceName(string segment)
+    {
+        var dot = segment.IndexOf('.');
+        var stem = dot >= 0 ? segment[..dot] : segment;
+        if (stem.Length is < 3 or > 4)
+        {
+            return false;
+        }
+
+        return stem.Equals("CON", StringComparison.OrdinalIgnoreCase)
+            || stem.Equals("PRN", StringComparison.OrdinalIgnoreCase)
+            || stem.Equals("AUX", StringComparison.OrdinalIgnoreCase)
+            || stem.Equals("NUL", StringComparison.OrdinalIgnoreCase)
+            || (stem.Length == 4
+                && (stem.StartsWith("COM", StringComparison.OrdinalIgnoreCase)
+                    || stem.StartsWith("LPT", StringComparison.OrdinalIgnoreCase))
+                && stem[3] is >= '1' and <= '9');
     }
 }

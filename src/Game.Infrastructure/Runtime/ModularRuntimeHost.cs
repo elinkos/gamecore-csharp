@@ -21,7 +21,7 @@ public enum ModularLoadFailureReason
 /// 为任意品类 C# 游戏提供建档、槽位存/读档、命名存档、自动存档与迁移管线，
 /// 不触发或依赖 <c>Game.Application.GameSession</c> 中的 RPG/武侠专有服务。
 /// </summary>
-public sealed class ModularRuntimeHost
+public sealed class ModularRuntimeHost : IDisposable
 {
     public const int DefaultSlotCount = 4;
     private const string SlotFileNameFormat = "slot-{0}.json";
@@ -32,6 +32,7 @@ public sealed class ModularRuntimeHost
     private readonly ModularSaveMigrationChain? _migrations;
     private readonly string _saveDirectory;
     private readonly bool _indentedJson;
+    private bool _disposed;
 
     public ModularRuntimeHost(
         IPersistenceStorage storage,
@@ -53,12 +54,13 @@ public sealed class ModularRuntimeHost
 
     public ModularGameRuntime? CurrentRuntime { get; private set; }
 
-    /// <summary>新建一局模块化运行时并设为当前活跃实例。</summary>
+    /// <summary>新建一局模块化运行时并设为当前活跃实例（自动释放旧实例）。</summary>
     public ModularGameRuntime StartNew()
     {
+        ObjectDisposedException.ThrowIf(_disposed, this);
         var runtime = _createRuntime()
             ?? throw new InvalidOperationException("Runtime factory returned null.");
-        CurrentRuntime = runtime;
+        ReplaceCurrentRuntime(runtime);
         return runtime;
     }
 
@@ -129,6 +131,7 @@ public sealed class ModularRuntimeHost
 
     private string SaveAtLogicalPath(string logicalPath)
     {
+        ObjectDisposedException.ThrowIf(_disposed, this);
         var runtime = EnsureStarted();
         var json = runtime.SaveToJson(_indentedJson);
         return _storage.WriteAllText(logicalPath, json);
@@ -156,6 +159,7 @@ public sealed class ModularRuntimeHost
         out ModularLoadFailureReason failureReason,
         out string? errorMessage)
     {
+        ObjectDisposedException.ThrowIf(_disposed, this);
         var status = _storage.TryReadAllText(logicalPath, out var json, out var readError);
         if (status == PersistenceReadStatus.NotFound)
         {
@@ -221,11 +225,34 @@ public sealed class ModularRuntimeHost
             return false;
         }
 
-        CurrentRuntime = candidate;
+        ReplaceCurrentRuntime(candidate);
         runtime = candidate;
         failureReason = ModularLoadFailureReason.None;
         errorMessage = null;
         return true;
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        var prior = CurrentRuntime;
+        CurrentRuntime = null;
+        prior?.Dispose();
+    }
+
+    private void ReplaceCurrentRuntime(ModularGameRuntime next)
+    {
+        var prior = CurrentRuntime;
+        CurrentRuntime = next;
+        if (prior is not null && !ReferenceEquals(prior, next))
+        {
+            prior.Dispose();
+        }
     }
 
     private string ResolveSlotPath(int slotIndex) =>

@@ -23,3 +23,6 @@ artifacts/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# Godot editor sidecar metadata (not part of engine-free core)
+*.uid

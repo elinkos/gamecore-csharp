@@ -179,6 +179,13 @@ public sealed class ModularSaveMigrationChain
     public ModularSaveMigrationChain RegisterEnvelopeMigration(IModularEnvelopeMigration migration)
     {
         ArgumentNullException.ThrowIfNull(migration);
+        if (migration.FromVersion < 0 || migration.ToVersion <= migration.FromVersion)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(migration),
+                $"Envelope migration must advance forward from a non-negative version (got {migration.FromVersion} -> {migration.ToVersion}).");
+        }
+
         if (!_envelopeMigrations.TryAdd(migration.FromVersion, migration))
         {
             throw new InvalidOperationException($"Duplicate envelope migration from version {migration.FromVersion}.");
@@ -195,11 +202,20 @@ public sealed class ModularSaveMigrationChain
     public ModularSaveMigrationChain RegisterSectionMigration(IModularSectionMigration migration)
     {
         ArgumentNullException.ThrowIfNull(migration);
-        var key = (migration.CapabilityId, migration.FromVersion);
+        ArgumentException.ThrowIfNullOrWhiteSpace(migration.CapabilityId);
+        if (migration.FromVersion < 0 || migration.ToVersion <= migration.FromVersion)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(migration),
+                $"Section migration for '{migration.CapabilityId}' must advance forward from a non-negative version (got {migration.FromVersion} -> {migration.ToVersion}).");
+        }
+
+        var capabilityId = migration.CapabilityId.Trim();
+        var key = (capabilityId, migration.FromVersion);
         if (!_sectionMigrations.TryAdd(key, migration))
         {
             throw new InvalidOperationException(
-                $"Duplicate section migration for '{migration.CapabilityId}' from version {migration.FromVersion}.");
+                $"Duplicate section migration for '{capabilityId}' from version {migration.FromVersion}.");
         }
 
         return this;
@@ -235,11 +251,11 @@ public sealed class ModularSaveMigrationChain
                 ?? throw new ModularSaveMigrationException(
                     SaveDiagnosticCodes.VersionUnsupported,
                     $"Envelope migration from version {current.Version} returned null.");
-            if (upgraded.Version != step.ToVersion)
+            if (upgraded.Version != step.ToVersion || upgraded.Version <= current.Version || upgraded.Version > targetVersion)
             {
                 throw new ModularSaveMigrationException(
                     SaveDiagnosticCodes.VersionUnsupported,
-                    $"Envelope migration from {current.Version} must produce version {step.ToVersion}, got {upgraded.Version}.");
+                    $"Envelope migration from {current.Version} must produce version {step.ToVersion} (within ({current.Version}, {targetVersion}]), got {upgraded.Version}.");
             }
 
             current = upgraded;
@@ -278,11 +294,11 @@ public sealed class ModularSaveMigrationChain
                 ?? throw new ModularSaveMigrationException(
                     SaveDiagnosticCodes.VersionUnsupported,
                     $"Section migration for '{id}' from version {current.Version} returned null.");
-            if (upgraded.Version != step.ToVersion)
+            if (upgraded.Version != step.ToVersion || upgraded.Version <= current.Version || upgraded.Version > targetVersion)
             {
                 throw new ModularSaveMigrationException(
                     SaveDiagnosticCodes.VersionUnsupported,
-                    $"Section migration for '{id}' from {current.Version} must produce version {step.ToVersion}, got {upgraded.Version}.");
+                    $"Section migration for '{id}' from {current.Version} must produce version {step.ToVersion} (within ({current.Version}, {targetVersion}]), got {upgraded.Version}.");
             }
 
             current = upgraded;
@@ -297,10 +313,28 @@ public sealed class ModularSaveMigrationChain
 /// </summary>
 public sealed class ModularSessionEventBus
 {
-    private readonly Dictionary<string, List<SubscriptionEntry>> _handlers = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, TopicHandlers> _handlers = new(StringComparer.Ordinal);
     private long _nextTokenId = 1;
 
     private sealed record SubscriptionEntry(long TokenId, Delegate Callback);
+
+    private sealed class TopicHandlers
+    {
+        public readonly List<SubscriptionEntry> Entries = [];
+        public SubscriptionEntry[] Snapshot = [];
+        public bool Dirty;
+
+        public SubscriptionEntry[] GetSnapshot()
+        {
+            if (Dirty)
+            {
+                Snapshot = Entries.Count == 0 ? [] : Entries.ToArray();
+                Dirty = false;
+            }
+
+            return Snapshot;
+        }
+    }
 
     private sealed class SubscriptionToken(ModularSessionEventBus bus, string topic, long tokenId) : IDisposable
     {
@@ -324,14 +358,15 @@ public sealed class ModularSessionEventBus
         ArgumentNullException.ThrowIfNull(handler);
         var normalized = topic.Trim();
 
-        if (!_handlers.TryGetValue(normalized, out var list))
+        if (!_handlers.TryGetValue(normalized, out var bucket))
         {
-            list = [];
-            _handlers[normalized] = list;
+            bucket = new TopicHandlers();
+            _handlers[normalized] = bucket;
         }
 
         var tokenId = _nextTokenId++;
-        list.Add(new SubscriptionEntry(tokenId, handler));
+        bucket.Entries.Add(new SubscriptionEntry(tokenId, handler));
+        bucket.Dirty = true;
         return new SubscriptionToken(this, normalized, tokenId);
     }
 
@@ -339,12 +374,12 @@ public sealed class ModularSessionEventBus
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(topic);
         var normalized = topic.Trim();
-        if (!_handlers.TryGetValue(normalized, out var list) || list.Count == 0)
+        if (!_handlers.TryGetValue(normalized, out var bucket) || bucket.Entries.Count == 0)
         {
             return 0;
         }
 
-        var snapshot = list.ToArray();
+        var snapshot = bucket.GetSnapshot();
         var delivered = 0;
         foreach (var entry in snapshot)
         {
@@ -360,18 +395,25 @@ public sealed class ModularSessionEventBus
 
     private void Unsubscribe(string topic, long tokenId)
     {
-        if (!_handlers.TryGetValue(topic, out var list))
+        if (!_handlers.TryGetValue(topic, out var bucket))
         {
             return;
         }
 
+        var list = bucket.Entries;
         for (var i = list.Count - 1; i >= 0; i--)
         {
             if (list[i].TokenId == tokenId)
             {
                 list.RemoveAt(i);
+                bucket.Dirty = true;
                 break;
             }
+        }
+
+        if (list.Count == 0)
+        {
+            _handlers.Remove(topic);
         }
     }
 }
@@ -499,7 +541,7 @@ public sealed class ModularGameRuntime : IDisposable
         {
             if (capability.TrySave(out var payload) && payload is not null)
             {
-                sections[capability.Id] = payload;
+                sections[capability.Id.Trim()] = payload;
             }
         }
 
@@ -537,9 +579,23 @@ public sealed class ModularGameRuntime : IDisposable
                 $"Save belongs to game '{envelope.GameId}', expected '{Context.GameId}'.");
         }
 
+        if (envelope.Sections is null)
+        {
+            throw new ModularSaveMigrationException(
+                SaveDiagnosticCodes.FormatInvalid,
+                "Modular save envelope Sections cannot be null.");
+        }
+
         var migratedEnvelope = migrations is not null
             ? migrations.UpgradeEnvelopeTo(envelope, ModularSaveEnvelope.CurrentVersion)
             : envelope;
+
+        if (!string.Equals(migratedEnvelope.Format, ModularSaveEnvelope.CurrentFormat, StringComparison.Ordinal))
+        {
+            throw new ModularSaveMigrationException(
+                SaveDiagnosticCodes.FormatInvalid,
+                $"Unsupported modular save envelope format '{migratedEnvelope.Format}' (expected '{ModularSaveEnvelope.CurrentFormat}').");
+        }
 
         if (migratedEnvelope.Version != ModularSaveEnvelope.CurrentVersion)
         {
@@ -548,26 +604,47 @@ public sealed class ModularGameRuntime : IDisposable
                 $"Unsupported modular save envelope version {migratedEnvelope.Version} (expected {ModularSaveEnvelope.CurrentVersion}).");
         }
 
+        if (migratedEnvelope.Sections is null)
+        {
+            throw new ModularSaveMigrationException(
+                SaveDiagnosticCodes.FormatInvalid,
+                "Migrated modular save envelope Sections cannot be null.");
+        }
+
+        var staged = new List<(IGameCapability Capability, ModularSectionPayload Payload)>(_orderedCapabilities.Count);
         foreach (var capability in _orderedCapabilities)
         {
-            if (!migratedEnvelope.Sections.TryGetValue(capability.Id, out var rawPayload))
+            var capabilityId = capability.Id.Trim();
+            if (!migratedEnvelope.Sections.TryGetValue(capabilityId, out var rawPayload))
             {
                 continue;
             }
 
+            if (rawPayload is null)
+            {
+                throw new ModularSaveMigrationException(
+                    SaveDiagnosticCodes.FormatInvalid,
+                    $"Section '{capabilityId}' payload cannot be null.");
+            }
+
             var targetVersion = capability.SchemaVersion;
             var migratedPayload = migrations is not null
-                ? migrations.UpgradeSectionTo(capability.Id, rawPayload, targetVersion)
+                ? migrations.UpgradeSectionTo(capabilityId, rawPayload, targetVersion)
                 : rawPayload;
 
             if (migratedPayload.Version != targetVersion)
             {
                 throw new ModularSaveMigrationException(
                     SaveDiagnosticCodes.VersionUnsupported,
-                    $"Section '{capability.Id}' version {migratedPayload.Version} does not match expected schema version {targetVersion}.");
+                    $"Section '{capabilityId}' version {migratedPayload.Version} does not match expected schema version {targetVersion}.");
             }
 
-            capability.Restore(migratedPayload);
+            staged.Add((capability, migratedPayload));
+        }
+
+        foreach (var (capability, payload) in staged)
+        {
+            capability.Restore(payload);
         }
     }
 
@@ -588,9 +665,23 @@ public sealed class ModularGameRuntime : IDisposable
         }
 
         _disposed = true;
+        List<Exception>? errors = null;
         for (var i = _orderedCapabilities.Count - 1; i >= 0; i--)
         {
-            _orderedCapabilities[i].Teardown(Context);
+            try
+            {
+                _orderedCapabilities[i].Teardown(Context);
+            }
+            catch (Exception ex)
+            {
+                errors ??= [];
+                errors.Add(ex);
+            }
+        }
+
+        if (errors is not null)
+        {
+            throw new AggregateException("One or more capabilities failed during Teardown.", errors);
         }
     }
 
@@ -643,7 +734,7 @@ public sealed class ModularRuntimeBuilder
             var id = cap.Id.Trim();
             if (!byId.TryAdd(id, cap))
             {
-                throw new ArgumentException($"Duplicate capability ID '{id}'.", nameof(_capabilities));
+                throw new ArgumentException($"Duplicate capability ID '{id}'.", "capabilities");
             }
         }
 
@@ -663,7 +754,14 @@ public sealed class ModularRuntimeBuilder
         {
             for (var i = initialized.Count - 1; i >= 0; i--)
             {
-                initialized[i].Teardown(context);
+                try
+                {
+                    initialized[i].Teardown(context);
+                }
+                catch
+                {
+                    // 保持原始 Setup 异常不被回滚异常掩盖
+                }
             }
 
             throw;
@@ -699,21 +797,24 @@ public sealed class ModularRuntimeBuilder
             state[id] = 1;
             path.Push(id);
 
-            foreach (var dep in cap.DependsOn)
+            if (cap.DependsOn is not null)
             {
-                if (string.IsNullOrWhiteSpace(dep))
+                foreach (var dep in cap.DependsOn)
                 {
-                    continue;
-                }
+                    if (string.IsNullOrWhiteSpace(dep))
+                    {
+                        continue;
+                    }
 
-                var depId = dep.Trim();
-                if (!byId.TryGetValue(depId, out var depCap))
-                {
-                    throw new InvalidOperationException(
-                        $"Capability '{id}' depends on missing capability '{depId}'.");
-                }
+                    var depId = dep.Trim();
+                    if (!byId.TryGetValue(depId, out var depCap))
+                    {
+                        throw new InvalidOperationException(
+                            $"Capability '{id}' depends on missing capability '{depId}'.");
+                    }
 
-                Visit(depCap, path);
+                    Visit(depCap, path);
+                }
             }
 
             path.Pop();
@@ -784,6 +885,12 @@ public sealed class StatusEffectsCapability : IGameCapability
 
     public void Setup(ModularRuntimeContext context)
     {
+        ArgumentNullException.ThrowIfNull(context);
+        if (_periodicForwarder is not null)
+        {
+            Container.PeriodicTriggered -= _periodicForwarder;
+        }
+
         _context = context;
         context.RegisterService(Container);
         _periodicForwarder = trigger => _context?.Events.Publish(StatusEffectContainer.PeriodicEventTopic, trigger);

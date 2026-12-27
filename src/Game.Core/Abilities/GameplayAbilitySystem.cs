@@ -164,10 +164,14 @@ public sealed class GameplayAbilitySystem
     private readonly Dictionary<string, int> _looseTagCounts = new(StringComparer.Ordinal);
     private readonly Dictionary<string, int> _activeOwnedTagCounts = new(StringComparer.Ordinal);
 
-    // 复用临时缓冲，保证热路径在稳态下零堆分配
+    // 复用临时缓冲，保证热路径在稳态非重入情况下零堆分配
     private readonly List<string> _scratchKeys = new(16);
     private readonly List<string> _scratchExpired = new(16);
     private readonly List<string> _scratchTags = new(8);
+    private readonly Dictionary<string, double> _scratchCosts = new(4, StringComparer.Ordinal);
+    private int _tickDepth;
+    private int _cancelDepth;
+    private bool _tagScratchInUse;
 
     private readonly StatusEffectContainer? _explicitStatusEffects;
     private ModularRuntimeContext? _runtimeContext;
@@ -229,10 +233,8 @@ public sealed class GameplayAbilitySystem
                 RegisterAttributeInternal(attr);
             }
 
-            foreach (var slot in _attributes.Values)
-            {
-                slot.BaseValue = ClampAttributeValue(slot, slot.BaseValue, isCurrentEval: false);
-            }
+            ValidateNoMaxAttributeCycles();
+            ClampAllAttributesDeterministic();
         }
 
         foreach (var def in definitions)
@@ -277,6 +279,10 @@ public sealed class GameplayAbilitySystem
                     Remaining = normalized.MaxCharges,
                     RechargeTicks = 0,
                 };
+            }
+            else
+            {
+                _charges.Remove(id);
             }
         }
     }
@@ -381,9 +387,7 @@ public sealed class GameplayAbilitySystem
             return false;
         }
 
-        _scratchTags.Clear();
-        GameplayTagUtility.ExpandSingleTag(key, _scratchTags);
-        GameplayTagUtility.DecrementTagCounts(_looseTagCounts, _scratchTags);
+        DecrementLooseTagCounts(key);
         return true;
     }
 
@@ -449,7 +453,7 @@ public sealed class GameplayAbilitySystem
         }
 
         var def = entry.Definition;
-        cs.Remaining = Math.Min(def.MaxCharges, cs.Remaining + amount);
+        cs.Remaining = (int)Math.Min(def.MaxCharges, (long)cs.Remaining + amount);
         if (cs.Remaining >= def.MaxCharges)
         {
             cs.RechargeTicks = 0;
@@ -540,15 +544,39 @@ public sealed class GameplayAbilitySystem
             }
         }
 
-        if (def.Costs is not null)
+        if (def.Costs is not null && def.Costs.Count > 0)
         {
-            for (var i = 0; i < def.Costs.Count; i++)
+            if (def.Costs.Count == 1)
             {
-                var cost = def.Costs[i];
+                var cost = def.Costs[0];
                 var attrKey = cost.AttributeId.Trim();
                 if (!_attributes.ContainsKey(attrKey) || GetAttributeCurrent(attrKey) + 1e-9 < cost.Amount)
                 {
                     return new AbilityActivationResult(false, AbilityActivationRejectionReason.InsufficientCost, attrKey);
+                }
+            }
+            else
+            {
+                _scratchCosts.Clear();
+                for (var i = 0; i < def.Costs.Count; i++)
+                {
+                    var cost = def.Costs[i];
+                    var attrKey = cost.AttributeId.Trim();
+                    if (!_attributes.ContainsKey(attrKey))
+                    {
+                        return new AbilityActivationResult(false, AbilityActivationRejectionReason.InsufficientCost, attrKey);
+                    }
+
+                    _scratchCosts.TryGetValue(attrKey, out var sum);
+                    _scratchCosts[attrKey] = sum + cost.Amount;
+                }
+
+                foreach (var pair in _scratchCosts)
+                {
+                    if (GetAttributeCurrent(pair.Key) + 1e-9 < pair.Value)
+                    {
+                        return new AbilityActivationResult(false, AbilityActivationRejectionReason.InsufficientCost, pair.Key);
+                    }
                 }
             }
         }
@@ -572,6 +600,12 @@ public sealed class GameplayAbilitySystem
         if (entry.CancelTags.Length > 0)
         {
             CancelByTagList(entry.CancelTags);
+            // 取消回调可能修改标签、冷却或属性，激活前重新校验状态
+            check = CanActivate(key);
+            if (!check.Success)
+            {
+                return check;
+            }
         }
 
         if (def.Costs is not null)
@@ -630,6 +664,11 @@ public sealed class GameplayAbilitySystem
             RemainingPhaseTicks = initialTicks,
             ElapsedTicks = 0,
         };
+        if (_active.TryGetValue(key, out var existing))
+        {
+            GameplayTagUtility.DecrementTagCounts(_activeOwnedTagCounts, existing.Entry.ExpandedOwnedTags);
+        }
+
         _active[key] = instance;
         GameplayTagUtility.IncrementTagCounts(_activeOwnedTagCounts, entry.ExpandedOwnedTags);
 
@@ -655,123 +694,143 @@ public sealed class GameplayAbilitySystem
             return 0;
         }
 
-        // 1. 经典独立冷却递减（零分配复用缓冲）
-        if (_cooldowns.Count > 0)
+        // 1. 经典独立冷却递减（稳态非重入零分配复用缓冲）
+        var tickReentrant = _tickDepth > 0;
+        _tickDepth++;
+        try
         {
-            _scratchKeys.Clear();
-            _scratchExpired.Clear();
-            foreach (var k in _cooldowns.Keys)
+            if (_cooldowns.Count > 0)
             {
-                _scratchKeys.Add(k);
-            }
-
-            for (var i = 0; i < _scratchKeys.Count; i++)
-            {
-                var k = _scratchKeys[i];
-                var next = _cooldowns[k] - deltaTicks;
-                if (next <= 0)
+                var keys = tickReentrant ? new List<string>(_cooldowns.Count) : _scratchKeys;
+                var expired = tickReentrant ? new List<string>(8) : _scratchExpired;
+                keys.Clear();
+                expired.Clear();
+                foreach (var k in _cooldowns.Keys)
                 {
-                    _scratchExpired.Add(k);
-                }
-                else
-                {
-                    _cooldowns[k] = next;
-                }
-            }
-
-            for (var i = 0; i < _scratchExpired.Count; i++)
-            {
-                _cooldowns.Remove(_scratchExpired[i]);
-            }
-        }
-
-        // 2. 充能自动回充（支持单次大 dt 连充多格，余数结转不丢失）
-        if (_charges.Count > 0)
-        {
-            foreach (var pair in _charges)
-            {
-                var cs = pair.Value;
-                if (cs.RechargeTicks <= 0)
-                {
-                    continue;
+                    keys.Add(k);
                 }
 
-                var def = _catalog[pair.Key].Definition;
-                if (def.CooldownTicks <= 0 || cs.Remaining >= def.MaxCharges)
+                for (var i = 0; i < keys.Count; i++)
                 {
-                    cs.RechargeTicks = 0;
-                    continue;
-                }
-
-                var rem = deltaTicks;
-                while (rem > 0 && cs.Remaining < def.MaxCharges)
-                {
-                    if (rem < cs.RechargeTicks)
+                    var k = keys[i];
+                    var next = _cooldowns[k] - deltaTicks;
+                    if (next <= 0)
                     {
-                        cs.RechargeTicks -= rem;
-                        rem = 0;
+                        expired.Add(k);
                     }
                     else
                     {
-                        rem -= cs.RechargeTicks;
-                        cs.Remaining++;
-                        cs.RechargeTicks = cs.Remaining < def.MaxCharges ? def.CooldownTicks : 0;
+                        _cooldowns[k] = next;
+                    }
+                }
+
+                for (var i = 0; i < expired.Count; i++)
+                {
+                    _cooldowns.Remove(expired[i]);
+                }
+            }
+
+            // 2. 充能自动回充（支持单次大 dt 连充多格，余数结转不丢失）
+            if (_charges.Count > 0)
+            {
+                foreach (var pair in _charges)
+                {
+                    var cs = pair.Value;
+                    if (cs.RechargeTicks <= 0)
+                    {
+                        continue;
+                    }
+
+                    var def = _catalog[pair.Key].Definition;
+                    if (def.CooldownTicks <= 0 || cs.Remaining >= def.MaxCharges)
+                    {
+                        cs.RechargeTicks = 0;
+                        continue;
+                    }
+
+                    var rem = deltaTicks;
+                    while (rem > 0 && cs.Remaining < def.MaxCharges)
+                    {
+                        if (rem < cs.RechargeTicks)
+                        {
+                            cs.RechargeTicks -= rem;
+                            rem = 0;
+                        }
+                        else
+                        {
+                            rem -= cs.RechargeTicks;
+                            cs.Remaining++;
+                            cs.RechargeTicks = cs.Remaining < def.MaxCharges ? def.CooldownTicks : 0;
+                        }
                     }
                 }
             }
-        }
 
-        if (_active.Count == 0)
-        {
-            return 0;
-        }
-
-        // 3. 分段能力时间轴推进（按字典序保证跨平台确定性，复用缓冲零分配）
-        _scratchKeys.Clear();
-        foreach (var k in _active.Keys)
-        {
-            _scratchKeys.Add(k);
-        }
-
-        if (_scratchKeys.Count > 1)
-        {
-            _scratchKeys.Sort(StringComparer.Ordinal);
-        }
-
-        var completedCount = 0;
-        for (var i = 0; i < _scratchKeys.Count; i++)
-        {
-            var id = _scratchKeys[i];
-            if (!_active.TryGetValue(id, out var inst))
+            if (_active.Count == 0)
             {
-                continue;
+                return 0;
             }
 
-            var remainingDelta = deltaTicks;
-            while (remainingDelta > 0)
+            // 3. 分段能力时间轴推进（按字典序保证跨平台确定性，稳态非重入复用缓冲零分配）
+            var activeKeys = tickReentrant ? new List<string>(_active.Count) : _scratchKeys;
+            activeKeys.Clear();
+            foreach (var k in _active.Keys)
             {
-                var step = Math.Min(remainingDelta, inst.RemainingPhaseTicks);
-                inst.RemainingPhaseTicks -= step;
-                inst.ElapsedTicks += step;
-                remainingDelta -= step;
+                activeKeys.Add(k);
+            }
 
-                if (inst.RemainingPhaseTicks > 0)
+            if (activeKeys.Count > 1)
+            {
+                activeKeys.Sort(StringComparer.Ordinal);
+            }
+
+            var completedCount = 0;
+            for (var i = 0; i < activeKeys.Count; i++)
+            {
+                var id = activeKeys[i];
+                if (!_active.TryGetValue(id, out var inst))
                 {
-                    break;
+                    continue;
                 }
 
-                if (!TryTransitionToNextPhase(inst))
+                var remainingDelta = deltaTicks;
+                while (remainingDelta > 0)
                 {
-                    _active.Remove(id);
-                    GameplayTagUtility.DecrementTagCounts(_activeOwnedTagCounts, inst.Entry.ExpandedOwnedTags);
-                    completedCount++;
-                    PublishEvent(EndedEventTopic, new AbilityEndedEvent(id, inst.InstanceSeq, WasCanceled: false));
-                    break;
+                    if (!_active.TryGetValue(id, out var current) || !ReferenceEquals(current, inst))
+                    {
+                        break;
+                    }
+
+                    var step = Math.Min(remainingDelta, inst.RemainingPhaseTicks);
+                    inst.RemainingPhaseTicks -= step;
+                    inst.ElapsedTicks += step;
+                    remainingDelta -= step;
+
+                    if (inst.RemainingPhaseTicks > 0)
+                    {
+                        break;
+                    }
+
+                    if (!TryTransitionToNextPhase(inst))
+                    {
+                        if (_active.TryGetValue(id, out var stillCurrent) && ReferenceEquals(stillCurrent, inst))
+                        {
+                            _active.Remove(id);
+                            GameplayTagUtility.DecrementTagCounts(_activeOwnedTagCounts, inst.Entry.ExpandedOwnedTags);
+                            completedCount++;
+                            PublishEvent(EndedEventTopic, new AbilityEndedEvent(id, inst.InstanceSeq, WasCanceled: false));
+                        }
+                        break;
+                    }
                 }
             }
-        }
 
-        return completedCount;
+            return completedCount;
+        }
+        finally
+        {
+            _tickDepth--;
+        }
     }
 
     public bool TryCancel(string abilityId, bool honorRecoveryRule = false)
@@ -802,9 +861,7 @@ public sealed class GameplayAbilitySystem
     public int CancelByTag(string tag)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(tag);
-        _scratchTags.Clear();
-        _scratchTags.Add(tag.Trim());
-        return CancelByTagList(_scratchTags);
+        return CancelBySingleTag(tag.Trim());
     }
 
     /// <summary>
@@ -820,13 +877,16 @@ public sealed class GameplayAbilitySystem
             throw new KeyNotFoundException($"Unknown ability '{key}'.");
         }
 
-        var def = entry.Definition;
+        if (!_active.TryGetValue(key, out var activeInst) || activeInst.Phase != AbilityPhase.Active)
+        {
+            throw new InvalidOperationException($"Ability '{key}' is not currently in the Active execution phase.");
+        }
 
-        var activeInst = _active.TryGetValue(key, out var inst) ? inst : null;
-        var seq = activeInst?.InstanceSeq ?? 0L;
+        var def = entry.Definition;
+        var seq = activeInst.InstanceSeq;
         var effectiveTargets = targetIds is not null
             ? (targetIds.Count == 0 ? Array.Empty<string>() : targetIds.ToArray())
-            : (activeInst?.TargetIds ?? Array.Empty<string>());
+            : activeInst.TargetIds;
 
         ApplyEffects(def.SelfEffectsOnExecution);
         PublishEvent(ExecutionConfirmedEventTopic, new AbilityExecutionConfirmedEvent(key, seq, effectiveTargets));
@@ -867,22 +927,77 @@ public sealed class GameplayAbilitySystem
     public void Restore(AbilitySystemSnapshot snapshot)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
-        _nextInstanceSeq = Math.Max(1, snapshot.NextInstanceSeq);
+        ArgumentNullException.ThrowIfNull(snapshot.AttributeBases);
+        ArgumentNullException.ThrowIfNull(snapshot.LooseTags);
+        ArgumentNullException.ThrowIfNull(snapshot.Cooldowns);
+        ArgumentNullException.ThrowIfNull(snapshot.ActiveAbilities);
+
+        // 先暂存校验，确保异常时不会留下半恢复状态
+        var stagedBases = new Dictionary<string, double>(_attributes.Count, StringComparer.Ordinal);
+        foreach (var pair in _attributes)
+        {
+            stagedBases[pair.Key] = pair.Value.BaseValue;
+        }
 
         foreach (var pair in snapshot.AttributeBases)
         {
-            if (_attributes.TryGetValue(pair.Key, out var slot)
+            if (string.IsNullOrWhiteSpace(pair.Key))
+            {
+                continue;
+            }
+
+            var attrKey = pair.Key.Trim();
+            if (_attributes.ContainsKey(attrKey)
                 && !double.IsNaN(pair.Value)
                 && !double.IsInfinity(pair.Value))
             {
-                slot.BaseValue = pair.Value;
+                stagedBases[attrKey] = pair.Value;
             }
         }
 
-        foreach (var slot in _attributes.Values)
+        var stagedActive = new Dictionary<string, ActiveInstance>(StringComparer.Ordinal);
+        var stagedOwnedTagCounts = new Dictionary<string, int>(StringComparer.Ordinal);
+        long maxSeq = 0;
+        foreach (var act in snapshot.ActiveAbilities)
         {
-            slot.BaseValue = ClampAttributeValue(slot, slot.BaseValue, isCurrentEval: false);
+            if (act is null || string.IsNullOrWhiteSpace(act.AbilityId))
+            {
+                throw new InvalidOperationException("AbilitySystemSnapshot contains a null or blank active ability record.");
+            }
+
+            if (act.InstanceSeq < 1 || act.ElapsedTicks < 0 || !Enum.IsDefined(act.Phase))
+            {
+                throw new InvalidOperationException($"AbilitySystemSnapshot contains invalid active ability record for '{act.AbilityId}'.");
+            }
+
+            var aid = act.AbilityId.Trim();
+            if (_catalog.TryGetValue(aid, out var entry) && act.RemainingPhaseTicks > 0)
+            {
+                if (stagedActive.TryGetValue(aid, out var prev))
+                {
+                    GameplayTagUtility.DecrementTagCounts(stagedOwnedTagCounts, prev.Entry.ExpandedOwnedTags);
+                }
+
+                stagedActive[aid] = new ActiveInstance
+                {
+                    Entry = entry,
+                    InstanceSeq = act.InstanceSeq,
+                    TargetIds = act.TargetIds is null || act.TargetIds.Count == 0 ? [] : act.TargetIds.ToArray(),
+                    Phase = act.Phase,
+                    RemainingPhaseTicks = act.RemainingPhaseTicks,
+                    ElapsedTicks = act.ElapsedTicks,
+                };
+                GameplayTagUtility.IncrementTagCounts(stagedOwnedTagCounts, entry.ExpandedOwnedTags);
+                maxSeq = Math.Max(maxSeq, act.InstanceSeq);
+            }
         }
+
+        foreach (var pair in stagedBases)
+        {
+            _attributes[pair.Key].BaseValue = pair.Value;
+        }
+
+        ClampAllAttributesDeterministic();
 
         _looseTags.Clear();
         _looseTagCounts.Clear();
@@ -897,52 +1012,68 @@ public sealed class GameplayAbilitySystem
         _cooldowns.Clear();
         foreach (var cd in snapshot.Cooldowns)
         {
-            if (_catalog.TryGetValue(cd.AbilityId, out var entry) && entry.Definition.MaxCharges == 0 && cd.RemainingTicks > 0)
+            if (cd is null || string.IsNullOrWhiteSpace(cd.AbilityId))
             {
-                _cooldowns[cd.AbilityId] = cd.RemainingTicks;
+                continue;
             }
+
+            var aid = cd.AbilityId.Trim();
+            if (_catalog.TryGetValue(aid, out var entry) && entry.Definition.MaxCharges == 0 && cd.RemainingTicks > 0)
+            {
+                _cooldowns[aid] = cd.RemainingTicks;
+            }
+        }
+
+        // 先将全部充能池重置为满格，防止快照省略条目时残留旧状态
+        foreach (var pair in _charges)
+        {
+            pair.Value.Remaining = _catalog[pair.Key].Definition.MaxCharges;
+            pair.Value.RechargeTicks = 0;
         }
 
         if (snapshot.Charges is not null)
         {
             foreach (var rec in snapshot.Charges)
             {
-                if (_catalog.TryGetValue(rec.AbilityId, out var entry)
+                if (rec is null || string.IsNullOrWhiteSpace(rec.AbilityId))
+                {
+                    continue;
+                }
+
+                var aid = rec.AbilityId.Trim();
+                if (_catalog.TryGetValue(aid, out var entry)
                     && entry.Definition.MaxCharges > 0
-                    && _charges.TryGetValue(rec.AbilityId, out var cs))
+                    && _charges.TryGetValue(aid, out var cs))
                 {
                     var def = entry.Definition;
                     cs.Remaining = Math.Clamp(rec.RemainingCharges, 0, def.MaxCharges);
-                    cs.RechargeTicks = cs.Remaining < def.MaxCharges && def.CooldownTicks > 0
-                        ? Math.Max(0, rec.RechargeRemainingTicks)
-                        : 0;
+                    if (cs.Remaining < def.MaxCharges && def.CooldownTicks > 0)
+                    {
+                        cs.RechargeTicks = rec.RechargeRemainingTicks > 0
+                            ? Math.Min(rec.RechargeRemainingTicks, def.CooldownTicks)
+                            : def.CooldownTicks;
+                    }
+                    else
+                    {
+                        cs.RechargeTicks = 0;
+                    }
                 }
             }
         }
 
         _active.Clear();
-        _activeOwnedTagCounts.Clear();
-        foreach (var act in snapshot.ActiveAbilities)
+        foreach (var pair in stagedActive)
         {
-            if (_catalog.TryGetValue(act.AbilityId, out var entry) && act.RemainingPhaseTicks > 0)
-            {
-                if (_active.TryGetValue(act.AbilityId, out var prev))
-                {
-                    GameplayTagUtility.DecrementTagCounts(_activeOwnedTagCounts, prev.Entry.ExpandedOwnedTags);
-                }
-
-                _active[act.AbilityId] = new ActiveInstance
-                {
-                    Entry = entry,
-                    InstanceSeq = act.InstanceSeq,
-                    TargetIds = act.TargetIds is null || act.TargetIds.Count == 0 ? [] : act.TargetIds.ToArray(),
-                    Phase = act.Phase,
-                    RemainingPhaseTicks = act.RemainingPhaseTicks,
-                    ElapsedTicks = act.ElapsedTicks,
-                };
-                GameplayTagUtility.IncrementTagCounts(_activeOwnedTagCounts, entry.ExpandedOwnedTags);
-            }
+            _active[pair.Key] = pair.Value;
         }
+
+        _activeOwnedTagCounts.Clear();
+        foreach (var pair in stagedOwnedTagCounts)
+        {
+            _activeOwnedTagCounts[pair.Key] = pair.Value;
+        }
+
+        _nextInstanceSeq = Math.Max(Math.Max(1, snapshot.NextInstanceSeq), maxSeq + 1);
     }
 
     public void SaveTo(GameExtensionState extensions, string moduleId = DefaultExtensionModuleId)
@@ -1009,6 +1140,67 @@ public sealed class GameplayAbilitySystem
         return result;
     }
 
+    private void ValidateNoMaxAttributeCycles()
+    {
+        var state = new Dictionary<string, int>(_attributes.Count, StringComparer.Ordinal);
+        foreach (var id in _attributes.Keys.OrderBy(static k => k, StringComparer.Ordinal))
+        {
+            if (state.ContainsKey(id))
+            {
+                continue;
+            }
+
+            var current = id;
+            while (current is not null)
+            {
+                if (state.TryGetValue(current, out var s))
+                {
+                    if (s == 1)
+                    {
+                        throw new InvalidOperationException($"Circular MaxAttributeId dependency detected involving '{current}'.");
+                    }
+
+                    break;
+                }
+
+                state[current] = 1;
+                var next = _attributes[current].MaxAttributeId;
+                if (next is null || !_attributes.ContainsKey(next))
+                {
+                    break;
+                }
+
+                current = next;
+            }
+
+            var mark = id;
+            while (mark is not null && state.TryGetValue(mark, out var ms) && ms == 1)
+            {
+                state[mark] = 2;
+                mark = _attributes[mark].MaxAttributeId;
+                if (mark is null || !_attributes.ContainsKey(mark))
+                {
+                    break;
+                }
+            }
+        }
+    }
+
+    private void ClampAllAttributesDeterministic()
+    {
+        if (_attributes.Count == 0)
+        {
+            return;
+        }
+
+        var keys = _attributes.Keys.OrderBy(static k => k, StringComparer.Ordinal).ToArray();
+        for (var i = 0; i < keys.Length; i++)
+        {
+            var slot = _attributes[keys[i]];
+            slot.BaseValue = ClampAttributeValue(slot, slot.BaseValue, isCurrentEval: false);
+        }
+    }
+
     private bool AddLooseTagNormalized(string key)
     {
         if (!_looseTags.Add(key))
@@ -1016,10 +1208,84 @@ public sealed class GameplayAbilitySystem
             return false;
         }
 
-        _scratchTags.Clear();
-        GameplayTagUtility.ExpandSingleTag(key, _scratchTags);
-        GameplayTagUtility.IncrementTagCounts(_looseTagCounts, _scratchTags);
+        UpdateLooseTagCounts(key, increment: true);
         return true;
+    }
+
+    private void DecrementLooseTagCounts(string key) => UpdateLooseTagCounts(key, increment: false);
+
+    private void UpdateLooseTagCounts(string key, bool increment)
+    {
+        var list = _tagScratchInUse ? new List<string>(4) : _scratchTags;
+        var ownedScratch = !_tagScratchInUse;
+        if (ownedScratch)
+        {
+            _tagScratchInUse = true;
+        }
+
+        try
+        {
+            list.Clear();
+            GameplayTagUtility.ExpandSingleTag(key, list);
+            if (increment)
+            {
+                GameplayTagUtility.IncrementTagCounts(_looseTagCounts, list);
+            }
+            else
+            {
+                GameplayTagUtility.DecrementTagCounts(_looseTagCounts, list);
+            }
+        }
+        finally
+        {
+            if (ownedScratch)
+            {
+                _tagScratchInUse = false;
+            }
+        }
+    }
+
+    private int CancelBySingleTag(string normalizedTag)
+    {
+        if (_active.Count == 0)
+        {
+            return 0;
+        }
+
+        var reentrant = _cancelDepth > 0 || _tickDepth > 0;
+        _cancelDepth++;
+        try
+        {
+            var keys = reentrant ? new List<string>(_active.Count) : _scratchKeys;
+            keys.Clear();
+            foreach (var k in _active.Keys)
+            {
+                keys.Add(k);
+            }
+
+            if (keys.Count > 1)
+            {
+                keys.Sort(StringComparer.Ordinal);
+            }
+
+            var canceled = 0;
+            for (var i = 0; i < keys.Count; i++)
+            {
+                var id = keys[i];
+                if (_active.TryGetValue(id, out var inst)
+                    && inst.Entry.ExpandedTagSet.Contains(normalizedTag)
+                    && TryCancel(id))
+                {
+                    canceled++;
+                }
+            }
+
+            return canceled;
+        }
+        finally
+        {
+            _cancelDepth--;
+        }
     }
 
     private int CancelByTagList(IReadOnlyList<string> normalizedTargetTags)
@@ -1029,43 +1295,53 @@ public sealed class GameplayAbilitySystem
             return 0;
         }
 
-        _scratchKeys.Clear();
-        foreach (var k in _active.Keys)
+        var reentrant = _cancelDepth > 0 || _tickDepth > 0;
+        _cancelDepth++;
+        try
         {
-            _scratchKeys.Add(k);
-        }
-
-        if (_scratchKeys.Count > 1)
-        {
-            _scratchKeys.Sort(StringComparer.Ordinal);
-        }
-
-        var canceled = 0;
-        for (var i = 0; i < _scratchKeys.Count; i++)
-        {
-            var id = _scratchKeys[i];
-            if (!_active.TryGetValue(id, out var inst) || inst.Entry.ExpandedTagSet.Count == 0)
+            var keys = reentrant ? new List<string>(_active.Count) : _scratchKeys;
+            keys.Clear();
+            foreach (var k in _active.Keys)
             {
-                continue;
+                keys.Add(k);
             }
 
-            var matched = false;
-            for (var t = 0; t < normalizedTargetTags.Count; t++)
+            if (keys.Count > 1)
             {
-                if (inst.Entry.ExpandedTagSet.Contains(normalizedTargetTags[t]))
+                keys.Sort(StringComparer.Ordinal);
+            }
+
+            var canceled = 0;
+            for (var i = 0; i < keys.Count; i++)
+            {
+                var id = keys[i];
+                if (!_active.TryGetValue(id, out var inst) || inst.Entry.ExpandedTagSet.Count == 0)
                 {
-                    matched = true;
-                    break;
+                    continue;
+                }
+
+                var matched = false;
+                for (var t = 0; t < normalizedTargetTags.Count; t++)
+                {
+                    if (inst.Entry.ExpandedTagSet.Contains(normalizedTargetTags[t]))
+                    {
+                        matched = true;
+                        break;
+                    }
+                }
+
+                if (matched && TryCancel(id))
+                {
+                    canceled++;
                 }
             }
 
-            if (matched && TryCancel(id))
-            {
-                canceled++;
-            }
+            return canceled;
         }
-
-        return canceled;
+        finally
+        {
+            _cancelDepth--;
+        }
     }
 
     private bool TryTransitionToNextPhase(ActiveInstance inst)

@@ -1,4 +1,3 @@
-using System.Text.RegularExpressions;
 using Game.Core.Model;
 using Game.Core.Serialization;
 
@@ -9,12 +8,13 @@ public sealed record LocalizationSnapshot(string ActiveLocale);
 /// <summary>
 /// 通用多语言本地化解析器：支持语种切换、回退链、{key}/$key$ 参数插值及按缺失策略诊断。
 /// </summary>
-public sealed partial class LocalizationCatalog
+public sealed class LocalizationCatalog
 {
     public const string DefaultExtensionModuleId = "core.localization";
 
     private readonly Dictionary<string, Dictionary<string, string>> _tables = new(StringComparer.Ordinal);
     private readonly IReadOnlyList<string> _fallbackChain;
+    private readonly IReadOnlyList<string> _availableLocales;
     private readonly bool _throwOnMissingKey;
 
     public LocalizationCatalog(
@@ -33,7 +33,9 @@ public sealed partial class LocalizationCatalog
             var copy = new Dictionary<string, string>(StringComparer.Ordinal);
             foreach (var entry in pair.Value)
             {
-                copy[entry.Key] = entry.Value;
+                ArgumentException.ThrowIfNullOrWhiteSpace(entry.Key);
+                ArgumentNullException.ThrowIfNull(entry.Value);
+                copy[entry.Key.Trim()] = entry.Value;
             }
 
             _tables[pair.Key.Trim()] = copy;
@@ -42,14 +44,14 @@ public sealed partial class LocalizationCatalog
         _fallbackChain = fallbackChain is null
             ? []
             : fallbackChain.Where(static s => !string.IsNullOrWhiteSpace(s)).Select(static s => s.Trim()).ToArray();
+        _availableLocales = _tables.Keys.OrderBy(static k => k, StringComparer.Ordinal).ToArray();
         _throwOnMissingKey = throwOnMissingKey;
         SetLocale(initialLocale);
     }
 
     public string ActiveLocale { get; private set; } = string.Empty;
 
-    public IReadOnlyList<string> AvailableLocales =>
-        _tables.Keys.OrderBy(static k => k, StringComparer.Ordinal).ToArray();
+    public IReadOnlyList<string> AvailableLocales => _availableLocales;
 
     public void SetLocale(string locale)
     {
@@ -63,7 +65,11 @@ public sealed partial class LocalizationCatalog
         ActiveLocale = key;
     }
 
-    public bool HasKey(string key) => TryResolveRaw(key, out _);
+    public bool HasKey(string key)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(key);
+        return TryResolveRaw(key, out _);
+    }
 
     public bool TryTranslate(
         string key,
@@ -129,15 +135,56 @@ public sealed partial class LocalizationCatalog
             return template;
         }
 
-        return PlaceholderPattern().Replace(template, match =>
+        System.Text.StringBuilder? sb = null;
+        var i = 0;
+        while (i < template.Length)
         {
-            var tokenName = match.Groups[1].Success ? match.Groups[1].Value : match.Groups[2].Value;
-            return args.TryGetValue(tokenName, out var replacement) ? replacement : match.Value;
-        });
+            var ch = template[i];
+            if (ch == '{' || ch == '$')
+            {
+                var close = ch == '{' ? '}' : '$';
+                var end = i + 1;
+                while (end < template.Length && IsTokenChar(template[end]))
+                {
+                    end++;
+                }
+
+                if (end > i + 1 && end < template.Length && template[end] == close)
+                {
+                    var token = template[(i + 1)..end];
+                    if (args.TryGetValue(token, out var replacement))
+                    {
+                        sb ??= new System.Text.StringBuilder(template.Length + 16);
+                        sb.Append(replacement);
+                        i = end + 1;
+                        continue;
+                    }
+                }
+            }
+
+            if (sb is null && i == template.Length - 1)
+            {
+                return template;
+            }
+
+            if (sb is null)
+            {
+                sb = new System.Text.StringBuilder(template.Length);
+                sb.Append(template, 0, i);
+            }
+
+            sb.Append(ch);
+            i++;
+        }
+
+        return sb?.ToString() ?? template;
     }
 
-    [GeneratedRegex(@"\{([A-Za-z0-9_.\-]+)\}|\$([A-Za-z0-9_.\-]+)\$", RegexOptions.CultureInvariant)]
-    private static partial Regex PlaceholderPattern();
+    private static bool IsTokenChar(char ch) =>
+        (ch >= 'A' && ch <= 'Z')
+        || (ch >= 'a' && ch <= 'z')
+        || (ch >= '0' && ch <= '9')
+        || ch == '_' || ch == '.' || ch == '-';
 
     public LocalizationSnapshot ToSnapshot() => new(ActiveLocale);
 

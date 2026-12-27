@@ -67,6 +67,7 @@ public sealed class StatusEffectContainer
     private readonly Dictionary<string, int> _activeTagRefCounts = new(StringComparer.Ordinal);
     private readonly List<string> _scratchExpired = new(8);
     private readonly List<ActiveEffect> _scratchPeriodic = new(8);
+    private int _tickDepth;
     private int _activePeriodicCount;
     private long _nextSequence = 1;
 
@@ -119,9 +120,35 @@ public sealed class StatusEffectContainer
             }
 
             var id = def.Id.Trim();
+            IReadOnlyList<StatModifierSpec>? normalizedMods = null;
+            if (def.Modifiers is not null && def.Modifiers.Count > 0)
+            {
+                var modsCopy = new StatModifierSpec[def.Modifiers.Count];
+                for (var i = 0; i < def.Modifiers.Count; i++)
+                {
+                    var mod = def.Modifiers[i];
+                    ArgumentNullException.ThrowIfNull(mod);
+                    ArgumentException.ThrowIfNullOrWhiteSpace(mod.StatId);
+                    if (double.IsNaN(mod.Value) || double.IsInfinity(mod.Value))
+                    {
+                        throw new ArgumentOutOfRangeException(nameof(definitions), $"Effect '{id}' modifier value must be finite.");
+                    }
+
+                    if (!Enum.IsDefined(mod.Operation))
+                    {
+                        throw new ArgumentOutOfRangeException(nameof(definitions), $"Effect '{id}' modifier operation '{mod.Operation}' is invalid.");
+                    }
+
+                    modsCopy[i] = mod with { StatId = mod.StatId.Trim() };
+                }
+
+                normalizedMods = modsCopy;
+            }
+
             var normalized = def with
             {
                 Id = id,
+                Modifiers = normalizedMods,
                 PeriodicAttributeId = string.IsNullOrWhiteSpace(def.PeriodicAttributeId) ? null : def.PeriodicAttributeId.Trim(),
             };
             var expanded = GameplayTagUtility.ExpandTagList(def.Tags);
@@ -160,8 +187,12 @@ public sealed class StatusEffectContainer
             switch (def.StackPolicy)
             {
                 case StatusEffectStackPolicy.Refresh:
-                    existing.IsPermanent = existing.IsPermanent && isPermanent;
-                    if (!existing.IsPermanent)
+                    if (isPermanent)
+                    {
+                        existing.IsPermanent = true;
+                        existing.RemainingTicks = 0;
+                    }
+                    else if (!existing.IsPermanent)
                     {
                         existing.RemainingTicks = Math.Max(existing.RemainingTicks, remaining);
                     }
@@ -178,8 +209,12 @@ public sealed class StatusEffectContainer
 
                 case StatusEffectStackPolicy.Stack:
                     existing.Stacks = Math.Min(def.MaxStacks, existing.Stacks + 1);
-                    existing.IsPermanent = existing.IsPermanent && isPermanent;
-                    if (!existing.IsPermanent)
+                    if (isPermanent)
+                    {
+                        existing.IsPermanent = true;
+                        existing.RemainingTicks = 0;
+                    }
+                    else if (!existing.IsPermanent)
                     {
                         existing.RemainingTicks = Math.Max(existing.RemainingTicks, remaining);
                     }
@@ -192,6 +227,7 @@ public sealed class StatusEffectContainer
             if (shouldFireInitialPeriod)
             {
                 EmitPeriodicTrigger(existing);
+                return _active.TryGetValue(key, out var refreshed) ? refreshed.Stacks : 0;
             }
 
             return existing.Stacks;
@@ -214,6 +250,7 @@ public sealed class StatusEffectContainer
             if (def.TriggerPeriodicOnApply)
             {
                 EmitPeriodicTrigger(created);
+                return _active.TryGetValue(key, out var current) ? current.Stacks : 0;
             }
         }
 
@@ -271,83 +308,112 @@ public sealed class StatusEffectContainer
             return [];
         }
 
-        // 1. 仅存在周期性效果时才执行有序周期触发（无周期效果 O(1) 零开销跳过）
-        if (_activePeriodicCount > 0)
+        var startSeq = _nextSequence;
+        var reentrant = _tickDepth > 0;
+        _tickDepth++;
+        try
         {
-            _scratchPeriodic.Clear();
-            foreach (var eff in _active.Values)
+            // 1. 仅存在周期性效果时才执行有序周期触发（无周期效果 O(1) 零开销跳过）
+            if (_activePeriodicCount > 0)
             {
-                if (eff.Definition.PeriodTicks > 0)
+                var periodicList = reentrant ? new List<ActiveEffect>(8) : _scratchPeriodic;
+                periodicList.Clear();
+                foreach (var eff in _active.Values)
                 {
-                    _scratchPeriodic.Add(eff);
+                    if (eff.Definition.PeriodTicks > 0)
+                    {
+                        periodicList.Add(eff);
+                    }
+                }
+
+                if (periodicList.Count > 1)
+                {
+                    periodicList.Sort(static (a, b) =>
+                    {
+                        var cmp = a.AppliedSequence.CompareTo(b.AppliedSequence);
+                        return cmp != 0 ? cmp : string.CompareOrdinal(a.Definition.Id, b.Definition.Id);
+                    });
+                }
+
+                for (var i = 0; i < periodicList.Count; i++)
+                {
+                    var eff = periodicList[i];
+                    var effId = eff.Definition.Id;
+                    var period = eff.Definition.PeriodTicks;
+                    var elapsed = 0;
+                    while (elapsed < deltaTicks)
+                    {
+                        if (!_active.TryGetValue(effId, out var current) || !ReferenceEquals(current, eff))
+                        {
+                            break;
+                        }
+
+                        var available = eff.IsPermanent
+                            ? deltaTicks - elapsed
+                            : Math.Min(deltaTicks - elapsed, Math.Max(0, eff.RemainingTicks - elapsed));
+                        if (available <= 0)
+                        {
+                            break;
+                        }
+
+                        if (available < eff.NextPeriodTicks)
+                        {
+                            eff.NextPeriodTicks -= available;
+                            break;
+                        }
+
+                        var step = eff.NextPeriodTicks;
+                        elapsed += step;
+                        eff.NextPeriodTicks = period;
+                        EmitPeriodicTrigger(eff);
+                    }
                 }
             }
 
-            if (_scratchPeriodic.Count > 1)
+            // 2. 持续时间倒计时与过期清理（跳过回调内新施加的效果）
+            var expiredList = reentrant ? new List<string>(8) : _scratchExpired;
+            expiredList.Clear();
+            foreach (var pair in _active)
             {
-                _scratchPeriodic.Sort(static (a, b) =>
+                var eff = pair.Value;
+                if (eff.IsPermanent || eff.AppliedSequence >= startSeq)
                 {
-                    var cmp = a.AppliedSequence.CompareTo(b.AppliedSequence);
-                    return cmp != 0 ? cmp : string.CompareOrdinal(a.Definition.Id, b.Definition.Id);
-                });
-            }
-
-            for (var i = 0; i < _scratchPeriodic.Count; i++)
-            {
-                var eff = _scratchPeriodic[i];
-                var period = eff.Definition.PeriodTicks;
-                var rem = eff.IsPermanent ? deltaTicks : Math.Min(deltaTicks, eff.RemainingTicks);
-                while (rem > 0 && rem >= eff.NextPeriodTicks)
-                {
-                    rem -= eff.NextPeriodTicks;
-                    eff.NextPeriodTicks = period;
-                    EmitPeriodicTrigger(eff);
+                    continue;
                 }
 
-                if (rem > 0)
+                eff.RemainingTicks = Math.Max(0, eff.RemainingTicks - deltaTicks);
+                if (eff.RemainingTicks == 0)
                 {
-                    eff.NextPeriodTicks -= rem;
+                    expiredList.Add(pair.Key);
                 }
             }
-        }
 
-        // 2. 持续时间倒计时与过期清理
-        _scratchExpired.Clear();
-        foreach (var pair in _active)
-        {
-            var eff = pair.Value;
-            if (eff.IsPermanent)
+            if (expiredList.Count == 0)
             {
-                continue;
+                return [];
             }
 
-            eff.RemainingTicks = Math.Max(0, eff.RemainingTicks - deltaTicks);
-            if (eff.RemainingTicks == 0)
+            if (expiredList.Count > 1)
             {
-                _scratchExpired.Add(pair.Key);
+                expiredList.Sort(StringComparer.Ordinal);
             }
-        }
 
-        if (_scratchExpired.Count == 0)
-        {
-            return [];
-        }
-
-        if (_scratchExpired.Count > 1)
-        {
-            _scratchExpired.Sort(StringComparer.Ordinal);
-        }
-
-        var result = _scratchExpired.ToArray();
-        for (var i = 0; i < result.Length; i++)
-        {
-            if (_active.Remove(result[i], out var expiredEff))
+            var result = expiredList.ToArray();
+            for (var i = 0; i < result.Length; i++)
             {
-                OnEffectDeactivated(expiredEff);
+                if (_active.TryGetValue(result[i], out var expiredEff) && expiredEff.AppliedSequence < startSeq && !expiredEff.IsPermanent && expiredEff.RemainingTicks == 0)
+                {
+                    _active.Remove(result[i]);
+                    OnEffectDeactivated(expiredEff);
+                }
             }
-        }
 
-        return result;
+            return result;
+        }
+        finally
+        {
+            _tickDepth--;
+        }
     }
 
     public bool Has(string effectId)
@@ -381,17 +447,9 @@ public sealed class StatusEffectContainer
         }
 
         var key = statId.Trim();
-        double flat = 0.0;
-        double percentAdd = 0.0;
-        double mult = 1.0;
-        double? overrideValue = null;
-        long overrideSeq = -1;
-
-        var ordered = _active.Values
-            .OrderBy(static e => e.AppliedSequence)
-            .ThenBy(static e => e.Definition.Id, StringComparer.Ordinal);
-
-        foreach (var eff in ordered)
+        var matchCount = 0;
+        ActiveEffect? singleMatch = null;
+        foreach (var eff in _active.Values)
         {
             var mods = eff.Definition.Modifiers;
             if (mods is null)
@@ -399,36 +457,40 @@ public sealed class StatusEffectContainer
                 continue;
             }
 
-            foreach (var mod in mods)
+            for (var i = 0; i < mods.Count; i++)
             {
-                if (!string.Equals(mod.StatId, key, StringComparison.Ordinal))
+                if (string.Equals(mods[i].StatId, key, StringComparison.Ordinal))
                 {
-                    continue;
+                    matchCount++;
+                    singleMatch = eff;
+                    break;
                 }
+            }
+        }
 
-                var scaled = mod.Value * eff.Stacks;
-                switch (mod.Operation)
-                {
-                    case StatModifierOperation.Flat:
-                        flat += scaled;
-                        break;
-                    case StatModifierOperation.PercentAdd:
-                        percentAdd += scaled;
-                        break;
-                    case StatModifierOperation.Multiply:
-                        for (var s = 0; s < eff.Stacks; s++)
-                        {
-                            mult *= mod.Value;
-                        }
-                        break;
-                    case StatModifierOperation.Override:
-                        if (eff.AppliedSequence >= overrideSeq)
-                        {
-                            overrideSeq = eff.AppliedSequence;
-                            overrideValue = mod.Value;
-                        }
-                        break;
-                }
+        if (matchCount == 0)
+        {
+            return baseValue;
+        }
+
+        double flat = 0.0;
+        double percentAdd = 0.0;
+        double mult = 1.0;
+        double? overrideValue = null;
+        long overrideSeq = -1;
+
+        if (matchCount == 1 && singleMatch is not null)
+        {
+            AccumulateModifiers(singleMatch, key, ref flat, ref percentAdd, ref mult, ref overrideValue, ref overrideSeq);
+        }
+        else
+        {
+            var ordered = _active.Values
+                .OrderBy(static e => e.AppliedSequence)
+                .ThenBy(static e => e.Definition.Id, StringComparer.Ordinal);
+            foreach (var eff in ordered)
+            {
+                AccumulateModifiers(eff, key, ref flat, ref percentAdd, ref mult, ref overrideValue, ref overrideSeq);
             }
         }
 
@@ -438,6 +500,55 @@ public sealed class StatusEffectContainer
         }
 
         return (baseValue + flat) * (1.0 + percentAdd) * mult;
+    }
+
+    private static void AccumulateModifiers(
+        ActiveEffect eff,
+        string key,
+        ref double flat,
+        ref double percentAdd,
+        ref double mult,
+        ref double? overrideValue,
+        ref long overrideSeq)
+    {
+        var mods = eff.Definition.Modifiers;
+        if (mods is null)
+        {
+            return;
+        }
+
+        for (var i = 0; i < mods.Count; i++)
+        {
+            var mod = mods[i];
+            if (!string.Equals(mod.StatId, key, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var scaled = mod.Value * eff.Stacks;
+            switch (mod.Operation)
+            {
+                case StatModifierOperation.Flat:
+                    flat += scaled;
+                    break;
+                case StatModifierOperation.PercentAdd:
+                    percentAdd += scaled;
+                    break;
+                case StatModifierOperation.Multiply:
+                    for (var s = 0; s < eff.Stacks; s++)
+                    {
+                        mult *= mod.Value;
+                    }
+                    break;
+                case StatModifierOperation.Override:
+                    if (eff.AppliedSequence >= overrideSeq)
+                    {
+                        overrideSeq = eff.AppliedSequence;
+                        overrideValue = mod.Value;
+                    }
+                    break;
+            }
+        }
     }
 
     public StatusEffectSnapshot ToSnapshot() =>
@@ -463,20 +574,26 @@ public sealed class StatusEffectContainer
             throw new InvalidOperationException("StatusEffectSnapshot NextSequence must be >= 1.");
         }
 
-        _active.Clear();
-        _activeTagRefCounts.Clear();
-        _activePeriodicCount = 0;
-
+        ArgumentNullException.ThrowIfNull(snapshot.ActiveEffects);
+        var staged = new Dictionary<string, ActiveEffect>(StringComparer.Ordinal);
+        var stagedTags = new Dictionary<string, int>(StringComparer.Ordinal);
+        var stagedPeriodicCount = 0;
         long maxSeq = 0;
+
         foreach (var item in snapshot.ActiveEffects)
         {
-            if (string.IsNullOrWhiteSpace(item.Id) || !_catalog.TryGetValue(item.Id.Trim(), out var entry))
+            if (item is null || string.IsNullOrWhiteSpace(item.Id) || !_catalog.TryGetValue(item.Id.Trim(), out var entry))
             {
-                throw new InvalidOperationException($"StatusEffectSnapshot references unknown effect '{item.Id}'.");
+                throw new InvalidOperationException($"StatusEffectSnapshot references unknown effect '{item?.Id}'.");
             }
 
             var def = entry.Definition;
-            if (item.Stacks < 1 || item.Stacks > def.MaxStacks || (!item.IsPermanent && item.RemainingTicks < 1) || item.NextPeriodTicks < 0)
+            if (staged.ContainsKey(def.Id))
+            {
+                throw new InvalidOperationException($"StatusEffectSnapshot contains duplicate effect '{def.Id}'.");
+            }
+
+            if (item.AppliedSequence < 1 || item.Stacks < 1 || item.Stacks > def.MaxStacks || (!item.IsPermanent && item.RemainingTicks < 1) || item.NextPeriodTicks < 0)
             {
                 throw new InvalidOperationException($"StatusEffectSnapshot contains invalid bounds for '{item.Id}'.");
             }
@@ -485,7 +602,7 @@ public sealed class StatusEffectContainer
                 ? (item.NextPeriodTicks > 0 ? Math.Min(item.NextPeriodTicks, def.PeriodTicks) : def.PeriodTicks)
                 : 0;
 
-            _active[def.Id] = new ActiveEffect
+            staged[def.Id] = new ActiveEffect
             {
                 Entry = entry,
                 Stacks = item.Stacks,
@@ -494,15 +611,28 @@ public sealed class StatusEffectContainer
                 AppliedSequence = item.AppliedSequence,
                 NextPeriodTicks = nextPeriod,
             };
-            GameplayTagUtility.IncrementTagCounts(_activeTagRefCounts, entry.ExpandedTags);
+            GameplayTagUtility.IncrementTagCounts(stagedTags, entry.ExpandedTags);
             if (def.PeriodTicks > 0)
             {
-                _activePeriodicCount++;
+                stagedPeriodicCount++;
             }
 
             maxSeq = Math.Max(maxSeq, item.AppliedSequence);
         }
 
+        _active.Clear();
+        foreach (var pair in staged)
+        {
+            _active[pair.Key] = pair.Value;
+        }
+
+        _activeTagRefCounts.Clear();
+        foreach (var pair in stagedTags)
+        {
+            _activeTagRefCounts[pair.Key] = pair.Value;
+        }
+
+        _activePeriodicCount = stagedPeriodicCount;
         _nextSequence = Math.Max(snapshot.NextSequence, maxSeq + 1);
     }
 
