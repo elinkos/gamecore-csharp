@@ -1079,13 +1079,13 @@ public sealed class GameplayAbilitySystem
     public void SaveTo(GameExtensionState extensions, string moduleId = DefaultExtensionModuleId)
     {
         ArgumentNullException.ThrowIfNull(extensions);
-        extensions.Set(moduleId, ToSnapshot(), GameCoreJsonContext.PortableDefault.AbilitySystemSnapshot);
+        extensions.Set(moduleId, ToSnapshot(), FoundationJsonContext.PortableDefault.AbilitySystemSnapshot);
     }
 
     public bool TryLoadFrom(GameExtensionState extensions, string moduleId = DefaultExtensionModuleId)
     {
         ArgumentNullException.ThrowIfNull(extensions);
-        if (!extensions.TryGet(moduleId, GameCoreJsonContext.PortableDefault.AbilitySystemSnapshot, out var snapshot)
+        if (!extensions.TryGet(moduleId, FoundationJsonContext.PortableDefault.AbilitySystemSnapshot, out var snapshot)
             || snapshot is null)
         {
             return false;
@@ -1505,14 +1505,14 @@ public sealed class GameplayAbilityCapability : IGameCapability
         payload = ModularSectionPayload.FromValue(
             SchemaVersion,
             System.ToSnapshot(),
-            GameCoreJsonContext.PortableDefault.AbilitySystemSnapshot);
+            FoundationJsonContext.PortableDefault.AbilitySystemSnapshot);
         return true;
     }
 
     public void Restore(ModularSectionPayload payload)
     {
         ArgumentNullException.ThrowIfNull(payload);
-        var snapshot = payload.Deserialize(GameCoreJsonContext.PortableDefault.AbilitySystemSnapshot);
+        var snapshot = payload.Deserialize(FoundationJsonContext.PortableDefault.AbilitySystemSnapshot);
         System.Restore(snapshot);
     }
 }

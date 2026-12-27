@@ -32,10 +32,11 @@ internal static class EngineIndependenceScanner
         "Duality",
     ];
 
-    /// <summary>六个引擎无关核心项目（相对仓库根的固定路径）。</summary>
+    /// <summary>七个引擎无关核心项目（相对仓库根的固定路径）。</summary>
     public static IReadOnlyList<string> CoreProjectPaths(string repoRoot) =>
     [
         Path.Combine(repoRoot, "src", "StoryDsl.Runtime", "StoryDsl.Runtime.csproj"),
+        Path.Combine(repoRoot, "src", "Game.Foundation", "Game.Foundation.csproj"),
         Path.Combine(repoRoot, "src", "Game.Core", "Game.Core.csproj"),
         Path.Combine(repoRoot, "src", "Game.Content", "Game.Content.csproj"),
         Path.Combine(repoRoot, "src", "Game.Application", "Game.Application.csproj"),

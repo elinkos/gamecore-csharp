@@ -15,6 +15,7 @@ public enum LocalSaveReadFailureReason
 	InvalidFormat,
 	EnvelopeVersionMismatch,
 	SaveVersionMismatch,
+	TransientIoExhausted,
 }
 
 public sealed class LocalSaveStore
@@ -240,7 +241,7 @@ public sealed class LocalSaveStore
 		{
 			_logger.Warning(
 				$"Save file is unavailable after {TransientReadMaxRetries} transient-read retries: {location}. {readException?.Message}");
-			return Fail(out envelope, out failureReason, LocalSaveReadFailureReason.MissingFile);
+			return Fail(out envelope, out failureReason, LocalSaveReadFailureReason.TransientIoExhausted);
 		}
 
 		try

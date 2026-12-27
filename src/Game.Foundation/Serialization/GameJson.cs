@@ -30,7 +30,7 @@ public static class GameJson
             Encoder = JavaScriptEncoder.Create(UnicodeRanges.All),
             TypeInfoResolver = validResolvers.Length switch
             {
-                0 => GameCoreJsonContext.PortableDefault,
+                0 => FoundationJsonContext.PortableDefault,
                 1 => validResolvers[0],
                 _ => JsonTypeInfoResolver.Combine(validResolvers),
             },
@@ -52,12 +52,12 @@ public static class GameJson
         {
             options.Converters.Add(new JsonStringEnumConverter());
             options.TypeInfoResolver = JsonTypeInfoResolver.Combine(
-                GameCoreJsonContext.PortableDefault,
+                FoundationJsonContext.PortableDefault,
                 new DefaultJsonTypeInfoResolver());
         }
         else
         {
-            options.TypeInfoResolver = GameCoreJsonContext.PortableDefault;
+            options.TypeInfoResolver = FoundationJsonContext.PortableDefault;
         }
 
         return options;

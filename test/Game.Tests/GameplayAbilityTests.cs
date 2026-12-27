@@ -555,4 +555,51 @@ public sealed class GameplayAbilityTests
                     [new Game.Core.Ai.UtilityConsideration("w", () => 0.5, Weight: double.NaN)]),
             ]));
     }
+
+    [Fact]
+    public void Foundation_ExtensionsPersistence_SnapshotRing_AndChannelHandlerCache()
+    {
+        // 1. ModularGameRuntime.Context.Extensions 仅非空时写入 core.extensions 节并往返恢复
+        using var emptyRt = new ModularRuntimeBuilder("ext-test").Build();
+        var emptyEnv = emptyRt.Save();
+        Assert.False(emptyEnv.Sections.ContainsKey(ModularGameRuntime.ExtensionsSectionId));
+
+        emptyRt.Context.Extensions.SetRaw("custom.meta", "{\"tier\":3}");
+        var json = emptyRt.SaveToJson();
+
+        using var restoredRt = new ModularRuntimeBuilder("ext-test").Build();
+        restoredRt.RestoreFromJson(json);
+        Assert.True(restoredRt.Context.Extensions.TryGetRaw("custom.meta", out var raw));
+        Assert.Equal("{\"tier\":3}", raw);
+
+        // 2. EntitySnapshotInterpolator 环形缓冲顺序淘汰、乱序插入与角度外推
+        var interp = new Game.Core.Networking.EntitySnapshotInterpolator(maxSnapshotsPerEntity: 3, maxExtrapolationSeconds: 1.0);
+        interp.Ingest(new Game.Core.Networking.RemoteEntitySnapshot(7, 1.0, new Game.Core.Networking.NetVec3(0, 0, 0), 0.0f));
+        interp.Ingest(new Game.Core.Networking.RemoteEntitySnapshot(7, 3.0, new Game.Core.Networking.NetVec3(4, 0, 0), 0.4f));
+        interp.Ingest(new Game.Core.Networking.RemoteEntitySnapshot(7, 2.0, new Game.Core.Networking.NetVec3(2, 0, 0), 0.2f)); // 乱序
+        interp.Ingest(new Game.Core.Networking.RemoteEntitySnapshot(7, 4.0, new Game.Core.Networking.NetVec3(6, 0, 0), 0.6f)); // 淘汰 t=1.0
+        interp.Ingest(new Game.Core.Networking.RemoteEntitySnapshot(7, 0.5, new Game.Core.Networking.NetVec3(-1, 0, 0), -0.1f)); // 过旧丢弃
+
+        Assert.True(interp.TrySample(7, 4.5, out var ext));
+        Assert.True(ext.Extrapolated);
+        Assert.Equal(7.0f, ext.Position.X, precision: 4);
+        Assert.Equal(0.7f, ext.YawRadians, precision: 4);
+
+        // 3. ChannelHandler 缓存分发与退订
+        var (client, server) = Game.Core.Networking.LoopbackNetworkTransport.CreatePair();
+        using var netRt = new ModularRuntimeBuilder("net-cache")
+            .AddCapability(new Game.Core.Networking.NetworkSyncCapability(client))
+            .Build();
+        var net = netRt.GetService<Game.Core.Networking.NetworkSyncCapability>();
+        var hits = 0;
+        var sub = net.RegisterChannelHandler(2, _ => hits++);
+        net.Connect("local");
+        server.Send(2, Game.Core.Networking.NetworkDeliveryMode.ReliableOrdered, new byte[] { 1 });
+        net.PumpInbound(0.1);
+        Assert.Equal(1, hits);
+        sub.Dispose();
+        server.Send(2, Game.Core.Networking.NetworkDeliveryMode.ReliableOrdered, new byte[] { 2 });
+        net.PumpInbound(0.1);
+        Assert.Equal(1, hits);
+    }
 }

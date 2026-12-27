@@ -533,6 +533,8 @@ public sealed class ModularGameRuntime : IDisposable
     public TService GetService<TService>() where TService : class => Context.GetService<TService>();
 
     /// <summary>收集全部活跃能力快照并打包为模块化存档信封。</summary>
+    public const string ExtensionsSectionId = "core.extensions";
+
     public ModularSaveEnvelope Save()
     {
         ThrowIfDisposed();
@@ -543,6 +545,15 @@ public sealed class ModularGameRuntime : IDisposable
             {
                 sections[capability.Id.Trim()] = payload;
             }
+        }
+
+        var extRecord = Context.Extensions.ToRecord();
+        if (extRecord is not null)
+        {
+            sections[ExtensionsSectionId] = ModularSectionPayload.FromValue(
+                version: 1,
+                extRecord,
+                FoundationJsonContext.PortableDefault.GameExtensionStateRecord);
         }
 
         return new ModularSaveEnvelope(
@@ -558,13 +569,10 @@ public sealed class ModularGameRuntime : IDisposable
     {
         var envelope = Save();
         var typeInfo = indented
-            ? PortableIndentedContext.ModularSaveEnvelope
-            : GameCoreJsonContext.PortableDefault.ModularSaveEnvelope;
+            ? FoundationJsonContext.PortableIndented.ModularSaveEnvelope
+            : FoundationJsonContext.PortableDefault.ModularSaveEnvelope;
         return JsonSerializer.Serialize(envelope, typeInfo);
     }
-
-    private static GameCoreJsonContext PortableIndentedContext { get; } = new(
-        new JsonSerializerOptions(GameJson.CreateOptionsWithoutResolver()) { WriteIndented = true });
 
     /// <summary>先校对 GameId、执行信封与各节点迁移，再按拓扑顺序恢复每个已注册能力的状态。</summary>
     public void Restore(ModularSaveEnvelope envelope, ModularSaveMigrationChain? migrations = null)
@@ -611,6 +619,20 @@ public sealed class ModularGameRuntime : IDisposable
                 "Migrated modular save envelope Sections cannot be null.");
         }
 
+        GameExtensionState? stagedExtensions = null;
+        if (migratedEnvelope.Sections.TryGetValue(ExtensionsSectionId, out var extPayload) && extPayload is not null)
+        {
+            if (extPayload.Version != 1)
+            {
+                throw new ModularSaveMigrationException(
+                    SaveDiagnosticCodes.VersionUnsupported,
+                    $"Section '{ExtensionsSectionId}' version {extPayload.Version} is unsupported (expected 1).");
+            }
+
+            var extRecord = extPayload.Deserialize(FoundationJsonContext.PortableDefault.GameExtensionStateRecord);
+            stagedExtensions = GameExtensionState.Restore(extRecord);
+        }
+
         var staged = new List<(IGameCapability Capability, ModularSectionPayload Payload)>(_orderedCapabilities.Count);
         foreach (var capability in _orderedCapabilities)
         {
@@ -642,6 +664,15 @@ public sealed class ModularGameRuntime : IDisposable
             staged.Add((capability, migratedPayload));
         }
 
+        Context.Extensions.Clear();
+        if (stagedExtensions is not null)
+        {
+            foreach (var entry in stagedExtensions.Entries)
+            {
+                Context.Extensions.SetRaw(entry.Key, entry.Value);
+            }
+        }
+
         foreach (var (capability, payload) in staged)
         {
             capability.Restore(payload);
@@ -652,7 +683,7 @@ public sealed class ModularGameRuntime : IDisposable
     public void RestoreFromJson(string json, ModularSaveMigrationChain? migrations = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(json);
-        var envelope = JsonSerializer.Deserialize(json, GameCoreJsonContext.PortableDefault.ModularSaveEnvelope)
+        var envelope = JsonSerializer.Deserialize(json, FoundationJsonContext.PortableDefault.ModularSaveEnvelope)
             ?? throw new InvalidDataException("Modular save JSON deserialized to null.");
         Restore(envelope, migrations);
     }
@@ -856,14 +887,14 @@ public sealed class FixedStepSimulationCapability : IGameCapability
         payload = ModularSectionPayload.FromValue(
             SchemaVersion,
             Scheduler.ToSnapshot(),
-            GameCoreJsonContext.PortableDefault.FixedStepSnapshot);
+            FoundationJsonContext.PortableDefault.FixedStepSnapshot);
         return true;
     }
 
     public void Restore(ModularSectionPayload payload)
     {
         ArgumentNullException.ThrowIfNull(payload);
-        var snapshot = payload.Deserialize(GameCoreJsonContext.PortableDefault.FixedStepSnapshot);
+        var snapshot = payload.Deserialize(FoundationJsonContext.PortableDefault.FixedStepSnapshot);
         Scheduler.Restore(snapshot);
     }
 }
@@ -902,14 +933,14 @@ public sealed class StatusEffectsCapability : IGameCapability
         payload = ModularSectionPayload.FromValue(
             SchemaVersion,
             Container.ToSnapshot(),
-            GameCoreJsonContext.PortableDefault.StatusEffectSnapshot);
+            FoundationJsonContext.PortableDefault.StatusEffectSnapshot);
         return true;
     }
 
     public void Restore(ModularSectionPayload payload)
     {
         ArgumentNullException.ThrowIfNull(payload);
-        var snapshot = payload.Deserialize(GameCoreJsonContext.PortableDefault.StatusEffectSnapshot);
+        var snapshot = payload.Deserialize(FoundationJsonContext.PortableDefault.StatusEffectSnapshot);
         Container.Restore(snapshot);
     }
 
@@ -951,14 +982,14 @@ public sealed class LocalizationCapability : IGameCapability
         payload = ModularSectionPayload.FromValue(
             SchemaVersion,
             Catalog.ToSnapshot(),
-            GameCoreJsonContext.PortableDefault.LocalizationSnapshot);
+            FoundationJsonContext.PortableDefault.LocalizationSnapshot);
         return true;
     }
 
     public void Restore(ModularSectionPayload payload)
     {
         ArgumentNullException.ThrowIfNull(payload);
-        var snapshot = payload.Deserialize(GameCoreJsonContext.PortableDefault.LocalizationSnapshot);
+        var snapshot = payload.Deserialize(FoundationJsonContext.PortableDefault.LocalizationSnapshot);
         Catalog.Restore(snapshot);
     }
 }

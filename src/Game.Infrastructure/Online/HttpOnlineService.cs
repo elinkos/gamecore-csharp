@@ -593,19 +593,30 @@ public sealed class HttpOnlineService : IOnlineService, IDisposable
 
         var timestamp = _clock.UtcNow.ToUnixTimeSeconds();
         var timestampText = timestamp.ToString(CultureInfo.InvariantCulture);
-        var signature = CreateSignature(guestId, timestampText, body, secret);
+        var pathAndQuery = request.RequestUri is null
+            ? "/"
+            : request.RequestUri.IsAbsoluteUri
+                ? request.RequestUri.PathAndQuery
+                : "/" + request.RequestUri.OriginalString.TrimStart('/');
+        var signature = CreateSignature(request.Method.Method, pathAndQuery, guestId, timestampText, body, secret);
         request.Headers.TryAddWithoutValidation(_options.BattleReportSignatureTimestampHeader, timestampText);
         request.Headers.TryAddWithoutValidation(_options.BattleReportSignatureHeader, signature);
     }
 
     private static string CreateSignature(
+        string method,
+        string pathAndQuery,
         string guestId,
         string timestampText,
         byte[] body,
         string secret)
     {
         var bodyHash = SHA256.HashData(body);
-        var canonical = guestId + "\n" + timestampText + "\n" + Convert.ToHexString(bodyHash).ToLowerInvariant();
+        var canonical = method.ToUpperInvariant()
+            + "\n" + pathAndQuery
+            + "\n" + guestId
+            + "\n" + timestampText
+            + "\n" + Convert.ToHexString(bodyHash).ToLowerInvariant();
         using var hmac = new HMACSHA256(Encoding.UTF8.GetBytes(secret));
         var signature = hmac.ComputeHash(Encoding.UTF8.GetBytes(canonical));
         return "sha256=" + Convert.ToHexString(signature).ToLowerInvariant();
@@ -637,6 +648,13 @@ public sealed class HttpOnlineService : IOnlineService, IDisposable
             || (baseUri.Scheme != Uri.UriSchemeHttp && baseUri.Scheme != Uri.UriSchemeHttps))
         {
             throw new ArgumentException($"Online BaseUrl must be an absolute http/https URI: '{options.BaseUrl}'.", nameof(options));
+        }
+
+        if (options.RequireHttps && baseUri.Scheme == Uri.UriSchemeHttp && !baseUri.IsLoopback)
+        {
+            throw new ArgumentException(
+                $"Online BaseUrl must use HTTPS for non-loopback hosts when RequireHttps is enabled: '{options.BaseUrl}'.",
+                nameof(options));
         }
 
         return new()

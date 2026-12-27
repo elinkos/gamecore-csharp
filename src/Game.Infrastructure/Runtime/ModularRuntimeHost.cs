@@ -182,7 +182,7 @@ public sealed class ModularRuntimeHost : IDisposable
         ModularSaveEnvelope? envelope;
         try
         {
-            envelope = JsonSerializer.Deserialize(json, GameCoreJsonContext.PortableDefault.ModularSaveEnvelope);
+            envelope = JsonSerializer.Deserialize(json, FoundationJsonContext.PortableDefault.ModularSaveEnvelope);
         }
         catch (JsonException ex)
         {

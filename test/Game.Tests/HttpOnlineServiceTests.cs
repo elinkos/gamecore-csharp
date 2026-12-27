@@ -181,7 +181,7 @@ public sealed class HttpOnlineServiceTests
         var timestamp = Assert.Single(handler.SignatureTimestamps);
         var signature = Assert.Single(handler.Signatures);
         Assert.False(string.IsNullOrWhiteSpace(timestamp));
-        Assert.Equal(SignRequestBody(GuestId, timestamp!, body, "test-secret"), signature);
+        Assert.Equal(SignRequest("POST", "/battle-reports", GuestId, timestamp!, body, "test-secret"), signature);
     }
 
     [Fact]
@@ -335,7 +335,7 @@ public sealed class HttpOnlineServiceTests
         var timestamp = Assert.Single(handler.SignatureTimestamps);
         var signature = Assert.Single(handler.Signatures);
         Assert.False(string.IsNullOrWhiteSpace(timestamp));
-        Assert.Equal(SignRequestBody(GuestId, timestamp!, string.Empty, "test-secret"), signature);
+        Assert.Equal(SignRequest("GET", "/rewards?status=pending", GuestId, timestamp!, string.Empty, "test-secret"), signature);
     }
 
     [Fact]
@@ -722,14 +722,36 @@ public sealed class HttpOnlineServiceTests
             EntryNumbers = [1],
         };
 
-    private static string SignRequestBody(
+    [Fact]
+    public void HttpOnlineService_V2SignatureBindsMethodAndPath_AndRejectsNonLoopbackHttp()
+    {
+        var sigA = SignRequest("GET", "/rewards?status=pending", GuestId, "1700000000", string.Empty, "k");
+        var sigB = SignRequest("POST", "/rewards/1/claim", GuestId, "1700000000", string.Empty, "k");
+        Assert.NotEqual(sigA, sigB);
+
+        Assert.Throws<ArgumentException>(() =>
+            new HttpOnlineService(new HttpOnlineServiceOptions(
+                Enabled: true,
+                BaseUrl: "http://example.com/api",
+                TimeoutMilliseconds: 3000,
+                FallbackOffline: true,
+                BattleReportSigningSecret: "k")));
+    }
+
+    private static string SignRequest(
+        string method,
+        string pathAndQuery,
         string guestId,
         string timestamp,
         string body,
         string secret)
     {
         var bodyHash = SHA256.HashData(Encoding.UTF8.GetBytes(body));
-        var canonical = guestId + "\n" + timestamp + "\n" + Convert.ToHexString(bodyHash).ToLowerInvariant();
+        var canonical = method.ToUpperInvariant()
+            + "\n" + pathAndQuery
+            + "\n" + guestId
+            + "\n" + timestamp
+            + "\n" + Convert.ToHexString(bodyHash).ToLowerInvariant();
         using var hmac = new HMACSHA256(Encoding.UTF8.GetBytes(secret));
         return "sha256=" + Convert.ToHexString(hmac.ComputeHash(Encoding.UTF8.GetBytes(canonical))).ToLowerInvariant();
     }
@@ -749,13 +771,13 @@ public sealed class HttpOnlineServiceTests
         {
             var key = request.RequestUri?.PathAndQuery.TrimStart('/') ?? string.Empty;
             Requests.Add(key);
-            GuestIds.Add(request.Headers.TryGetValues("X-JYXR-Guest-Id", out var guestIds)
+            GuestIds.Add(request.Headers.TryGetValues("X-GameCore-Guest-Id", out var guestIds)
                 ? guestIds.FirstOrDefault()
                 : null);
-            SignatureTimestamps.Add(request.Headers.TryGetValues("X-JYXR-Signature-Timestamp", out var timestamps)
+            SignatureTimestamps.Add(request.Headers.TryGetValues("X-GameCore-Signature-Timestamp", out var timestamps)
                 ? timestamps.FirstOrDefault()
                 : null);
-            Signatures.Add(request.Headers.TryGetValues("X-JYXR-Signature", out var signatures)
+            Signatures.Add(request.Headers.TryGetValues("X-GameCore-Signature", out var signatures)
                 ? signatures.FirstOrDefault()
                 : null);
             if (request.Content is not null)

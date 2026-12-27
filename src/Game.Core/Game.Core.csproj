@@ -8,6 +8,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\Game.Foundation\Game.Foundation.csproj" />
     <ProjectReference Include="..\StoryDsl.Runtime\StoryDsl.Runtime.csproj" />
   </ItemGroup>
 

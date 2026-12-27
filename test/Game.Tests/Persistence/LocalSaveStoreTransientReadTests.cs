@@ -123,7 +123,7 @@ public sealed class LocalSaveStoreTransientReadTests : IDisposable
             Assert.False(loaded);
             Assert.Null(envelope);
             Assert.NotEqual(LocalSaveReadFailureReason.InvalidFormat, failureReason);
-            Assert.Equal(LocalSaveReadFailureReason.MissingFile, failureReason);
+            Assert.Equal(LocalSaveReadFailureReason.TransientIoExhausted, failureReason);
             // 有上限的短暂重试：重试预算用尽就返回，不得无限等待。
             Assert.InRange(stopwatch.ElapsedMilliseconds, 30, 5_000);
         }

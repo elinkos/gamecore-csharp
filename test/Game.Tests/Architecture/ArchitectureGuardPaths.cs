@@ -23,6 +23,7 @@ internal static class ArchitectureGuardPaths
     /// <summary>非宿主（无 Godot）程序集与其 dll 文件名。</summary>
     public static IReadOnlyList<string> NonHostAssemblyNames { get; } =
     [
+        "Game.Foundation",
         "Game.Core",
         "Game.Content",
         "Game.Application",

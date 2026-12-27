@@ -81,7 +81,7 @@ public sealed class OnlineClockInjectionTests
             var path = request.RequestUri!.AbsolutePath.TrimStart('/');
             if (!string.Equals(path, "version", StringComparison.Ordinal))
             {
-                SignatureTimestamp = request.Headers.TryGetValues("X-JYXR-Signature-Timestamp", out var values)
+                SignatureTimestamp = request.Headers.TryGetValues("X-GameCore-Signature-Timestamp", out var values)
                     ? values.FirstOrDefault()
                     : null;
             }

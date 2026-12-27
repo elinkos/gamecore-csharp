@@ -6,7 +6,7 @@
 
 | 轨道 | 核心入口 | 适用项目 | 依赖范围 |
 | :--- | :--- | :--- | :--- |
-| **轨道 1：模块化多品类运行时（新项目首选）** | `Game.Core.Runtime.ModularGameRuntime` + `Game.Infrastructure.Runtime.ModularRuntimeHost` | 塔防、战棋、卡牌肉鸽、模拟经营、RTS/动作、轻量叙事或自定义混搭品类 | 仅 `Game.Core`（+ 可选 `Game.Infrastructure` 存盘宿主），**零引用 `Game.Application.GameSession` 与武侠服务** |
+| **轨道 1：模块化多品类运行时（新项目首选）** | `Game.Foundation`（零 RPG / 零 `StoryDsl.Runtime` 独立程序集）+ 可选 `Game.Infrastructure.Runtime.ModularRuntimeHost` | 塔防、战棋、卡牌肉鸽、模拟经营、RTS/动作、MMOARPG 客户端同步或自定义混搭品类 | 仅 `Game.Foundation`（BCL + NativeAOT STJ 源生成，**零引用 `Game.Core`、`StoryDsl.Runtime`、`Game.Application.GameSession` 与武侠字段**） |
 | **轨道 2：经典完整 RPG 整包** | `Game.Application.GameSession` + `LocalSaveStore` | 沿用既存剧情/门派/好感/炼丹/养成等完整机制的兼容项目 | `Game.Core` + `Game.Application` + `Game.Infrastructure` + `Game.Content` |
 
 ---

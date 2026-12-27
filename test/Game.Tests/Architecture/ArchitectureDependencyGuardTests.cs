@@ -14,6 +14,7 @@ public sealed class ArchitectureDependencyGuardTests
     private const string GodotSharp = "GodotSharp";
 
     [Theory]
+    [InlineData("Game.Foundation")]
     [InlineData("Game.Core")]
     [InlineData("Game.Content")]
     [InlineData("Game.Application")]
@@ -34,18 +35,35 @@ public sealed class ArchitectureDependencyGuardTests
     }
 
     [Fact]
-    public void GameCore_DoesNotReferenceOtherGameAssemblies()
+    public void GameFoundation_DoesNotReferenceOtherGameOrStoryAssemblies()
+    {
+        var references = Inspect("Game.Foundation");
+
+        var forbidden = references
+            .Where(name => name.StartsWith("Game.", StringComparison.Ordinal)
+                || name.StartsWith("StoryDsl", StringComparison.Ordinal))
+            .ToList();
+
+        Assert.True(
+            forbidden.Count == 0,
+            "Game.Foundation must be pure engine-free and genre-free (BCL + STJ only), " +
+            $"but references: {string.Join(", ", forbidden)}");
+    }
+
+    [Fact]
+    public void GameCore_DoesNotReferenceHigherGameAssemblies()
     {
         var references = Inspect("Game.Core");
 
         var gameReferences = references
-            .Where(name => name.StartsWith("Game.", StringComparison.Ordinal))
+            .Where(name => name.StartsWith("Game.", StringComparison.Ordinal)
+                && !string.Equals(name, "Game.Foundation", StringComparison.Ordinal))
             .ToList();
 
         Assert.True(
             gameReferences.Count == 0,
-            "Game.Core is the domain kernel and must not depend on other Game.* assemblies " +
-            $"(only StoryDsl.Runtime + BCL), but references: {string.Join(", ", gameReferences)}");
+            "Game.Core must only depend on Game.Foundation, StoryDsl.Runtime, and BCL, " +
+            $"but references: {string.Join(", ", gameReferences)}");
     }
 
     [Fact]
@@ -79,6 +97,7 @@ public sealed class ArchitectureDependencyGuardTests
     }
 
     [Theory]
+    [InlineData("Game.Foundation")]
     [InlineData("Game.Core")]
     [InlineData("Game.Content")]
     [InlineData("Game.Application")]

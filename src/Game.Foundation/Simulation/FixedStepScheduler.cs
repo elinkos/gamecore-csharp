@@ -292,13 +292,13 @@ public sealed class FixedStepScheduler
     public void SaveTo(GameExtensionState extensions, string moduleId = DefaultExtensionModuleId)
     {
         ArgumentNullException.ThrowIfNull(extensions);
-        extensions.Set(moduleId, ToSnapshot(), GameCoreJsonContext.PortableDefault.FixedStepSnapshot);
+        extensions.Set(moduleId, ToSnapshot(), FoundationJsonContext.PortableDefault.FixedStepSnapshot);
     }
 
     public bool TryLoadFrom(GameExtensionState extensions, string moduleId = DefaultExtensionModuleId)
     {
         ArgumentNullException.ThrowIfNull(extensions);
-        if (!extensions.TryGet(moduleId, GameCoreJsonContext.PortableDefault.FixedStepSnapshot, out var snapshot)
+        if (!extensions.TryGet(moduleId, FoundationJsonContext.PortableDefault.FixedStepSnapshot, out var snapshot)
             || snapshot is null)
         {
             return false;

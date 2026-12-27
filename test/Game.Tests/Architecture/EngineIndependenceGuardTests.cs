@@ -44,6 +44,7 @@ public sealed class EngineIndependenceGuardTests
         foreach (var project in new[]
                  {
                      "StoryDsl.Runtime",
+                     "Game.Foundation",
                      "Game.Core",
                      "Game.Content",
                      "Game.Application",

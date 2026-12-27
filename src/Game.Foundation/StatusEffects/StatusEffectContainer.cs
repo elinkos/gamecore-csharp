@@ -639,13 +639,13 @@ public sealed class StatusEffectContainer
     public void SaveTo(GameExtensionState extensions, string moduleId = DefaultExtensionModuleId)
     {
         ArgumentNullException.ThrowIfNull(extensions);
-        extensions.Set(moduleId, ToSnapshot(), GameCoreJsonContext.PortableDefault.StatusEffectSnapshot);
+        extensions.Set(moduleId, ToSnapshot(), FoundationJsonContext.PortableDefault.StatusEffectSnapshot);
     }
 
     public bool TryLoadFrom(GameExtensionState extensions, string moduleId = DefaultExtensionModuleId)
     {
         ArgumentNullException.ThrowIfNull(extensions);
-        if (!extensions.TryGet(moduleId, GameCoreJsonContext.PortableDefault.StatusEffectSnapshot, out var snapshot)
+        if (!extensions.TryGet(moduleId, FoundationJsonContext.PortableDefault.StatusEffectSnapshot, out var snapshot)
             || snapshot is null)
         {
             return false;

@@ -14,6 +14,7 @@ public sealed class ArchitectureSourceBoundaryGuardTests
 {
     private static readonly string[] NonGodotLayerRoots =
     [
+        "Game.Foundation",
         "Game.Core",
         "Game.Content",
         "Game.Application",

@@ -7,13 +7,14 @@ public sealed record HttpOnlineServiceOptions(
     bool FallbackOffline,
     string BattleReportSigningSecret)
 {
-    public const string DefaultGuestIdHeader = "X-JYXR-Guest-Id";
-    public const string DefaultBattleReportSignatureHeader = "X-JYXR-Signature";
-    public const string DefaultBattleReportSignatureTimestampHeader = "X-JYXR-Signature-Timestamp";
+    public const string DefaultGuestIdHeader = "X-GameCore-Guest-Id";
+    public const string DefaultBattleReportSignatureHeader = "X-GameCore-Signature";
+    public const string DefaultBattleReportSignatureTimestampHeader = "X-GameCore-Signature-Timestamp";
 
     public string GuestIdHeader { get; init; } = DefaultGuestIdHeader;
     public string BattleReportSignatureHeader { get; init; } = DefaultBattleReportSignatureHeader;
     public string BattleReportSignatureTimestampHeader { get; init; } = DefaultBattleReportSignatureTimestampHeader;
+    public bool RequireHttps { get; init; } = true;
 
     public static HttpOnlineServiceOptions Disabled { get; } = new(
         Enabled: false,

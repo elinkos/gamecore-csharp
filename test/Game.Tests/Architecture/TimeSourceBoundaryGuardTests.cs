@@ -60,14 +60,15 @@ public sealed class TimeSourceBoundaryGuardTests
     public void CoreApplicationInfrastructure_HaveNoDirectSystemTimeReads()
     {
         var violations = new List<SourceScanViolation>();
-        violations.AddRange(ScanLayer("Game.Core", ClockImplementationFile));
+        violations.AddRange(ScanLayer("Game.Foundation", ClockImplementationFile));
+        violations.AddRange(ScanLayer("Game.Core"));
         violations.AddRange(ScanLayer("Game.Application"));
         violations.AddRange(ScanLayer("Game.Infrastructure", InfrastructureTimeExemptions));
 
         Assert.True(
             violations.Count == 0,
-            "Core/Application/Infrastructure must read time through IClock, not the system clock " +
-            "(only Abstractions/IClock.cs is exempt in Core):\n" +
+            "Foundation/Core/Application/Infrastructure must read time through IClock, not the system clock " +
+            "(only Game.Foundation/Abstractions/IClock.cs is exempt):\n" +
             string.Join("\n", violations));
     }
 
@@ -75,11 +76,11 @@ public sealed class TimeSourceBoundaryGuardTests
     public void ClockPortImplementation_IsTheOnlyAllowedSystemClockRead()
     {
         // 防止守卫空转：确认端口实现里确实存在系统时间读取，且只因文件豁免而未被报告。
-        var clockPath = Path.Combine(ArchitectureGuardPaths.SrcRoot, "Game.Core", ClockImplementationFile);
+        var clockPath = Path.Combine(ArchitectureGuardPaths.SrcRoot, "Game.Foundation", ClockImplementationFile);
         Assert.True(File.Exists(clockPath), $"{ClockImplementationFile} must exist as the IClock implementation.");
         Assert.Contains("DateTimeOffset.UtcNow", File.ReadAllText(clockPath), StringComparison.Ordinal);
 
-        var withExemption = ScanLayer("Game.Core", ClockImplementationFile);
+        var withExemption = ScanLayer("Game.Foundation", ClockImplementationFile);
         Assert.DoesNotContain(
             withExemption,
             violation => violation.FilePath.EndsWith("IClock.cs", StringComparison.OrdinalIgnoreCase));

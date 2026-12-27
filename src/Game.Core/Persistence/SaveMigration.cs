@@ -1,12 +1,5 @@
 namespace Game.Core.Persistence;
 
-public static class SaveDiagnosticCodes
-{
-    public const string VersionUnsupported = "save_version_unsupported";
-    public const string GameIdMismatch = "save_game_identity_mismatch";
-    public const string FormatInvalid = "save_format_invalid";
-}
-
 /// <summary>
 /// 显式存档迁移步骤：把 <see cref="FromVersion"/> 的存档推进到 <see cref="ToVersion"/>。
 /// 每一步可测试、可诊断、可失败（roadmap §8：迁移是显式链）。

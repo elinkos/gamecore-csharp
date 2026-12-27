@@ -185,7 +185,91 @@ public readonly record struct InterpolatedEntityState(
 /// </summary>
 public sealed class EntitySnapshotInterpolator
 {
-    private readonly Dictionary<uint, List<RemoteEntitySnapshot>> _entities = new();
+    private sealed class SnapshotRing
+    {
+        private readonly RemoteEntitySnapshot[] _ring;
+        private int _head;
+        private int _count;
+
+        public SnapshotRing(int capacity)
+        {
+            _ring = new RemoteEntitySnapshot[capacity];
+        }
+
+        public int Count => _count;
+        public RemoteEntitySnapshot this[int index] => _ring[(_head + index) % _ring.Length];
+        public RemoteEntitySnapshot First => _ring[_head];
+        public RemoteEntitySnapshot Last => _ring[(_head + _count - 1) % _ring.Length];
+
+        public void Add(RemoteEntitySnapshot snapshot)
+        {
+            if (_count == 0 || snapshot.ServerTimeSeconds > Last.ServerTimeSeconds)
+            {
+                if (_count == _ring.Length)
+                {
+                    // 稳态顺序入队与淘汰最旧帧均 O(1)，零数组搬移
+                    _ring[_head] = snapshot;
+                    _head = (_head + 1) % _ring.Length;
+                }
+                else
+                {
+                    _ring[(_head + _count) % _ring.Length] = snapshot;
+                    _count++;
+                }
+                return;
+            }
+
+            // 偶发乱序包或同时间戳替换
+            var insertAt = _count;
+            for (var i = _count - 1; i >= 0; i--)
+            {
+                var idx = (_head + i) % _ring.Length;
+                if (Math.Abs(_ring[idx].ServerTimeSeconds - snapshot.ServerTimeSeconds) < 1e-9)
+                {
+                    _ring[idx] = snapshot;
+                    return;
+                }
+
+                if (_ring[idx].ServerTimeSeconds < snapshot.ServerTimeSeconds)
+                {
+                    insertAt = i + 1;
+                    break;
+                }
+
+                if (i == 0)
+                {
+                    insertAt = 0;
+                }
+            }
+
+            if (_count == _ring.Length)
+            {
+                if (insertAt == 0)
+                {
+                    return; // 比当前窗口最旧快照更旧且缓冲已满，直接丢弃
+                }
+
+                for (var i = 0; i < insertAt - 1; i++)
+                {
+                    _ring[(_head + i) % _ring.Length] = _ring[(_head + i + 1) % _ring.Length];
+                }
+
+                _ring[(_head + insertAt - 1) % _ring.Length] = snapshot;
+            }
+            else
+            {
+                for (var i = _count; i > insertAt; i--)
+                {
+                    _ring[(_head + i) % _ring.Length] = _ring[(_head + i - 1) % _ring.Length];
+                }
+
+                _ring[(_head + insertAt) % _ring.Length] = snapshot;
+                _count++;
+            }
+        }
+    }
+
+    private readonly Dictionary<uint, SnapshotRing> _entities = new();
     private readonly int _maxSnapshotsPerEntity;
     private readonly double _maxExtrapolationSeconds;
 
@@ -198,9 +282,9 @@ public sealed class EntitySnapshotInterpolator
             throw new ArgumentOutOfRangeException(nameof(maxSnapshotsPerEntity), "Must retain at least 2 snapshots per entity.");
         }
 
-        if (maxExtrapolationSeconds < 0)
+        if (double.IsNaN(maxExtrapolationSeconds) || double.IsInfinity(maxExtrapolationSeconds) || maxExtrapolationSeconds < 0)
         {
-            throw new ArgumentOutOfRangeException(nameof(maxExtrapolationSeconds), "MaxExtrapolationSeconds cannot be negative.");
+            throw new ArgumentOutOfRangeException(nameof(maxExtrapolationSeconds), "MaxExtrapolationSeconds must be finite non-negative.");
         }
 
         _maxSnapshotsPerEntity = maxSnapshotsPerEntity;
@@ -216,47 +300,13 @@ public sealed class EntitySnapshotInterpolator
             throw new ArgumentOutOfRangeException(nameof(snapshot), "ServerTimeSeconds must be finite.");
         }
 
-        if (!_entities.TryGetValue(snapshot.EntityId, out var list))
+        if (!_entities.TryGetValue(snapshot.EntityId, out var ring))
         {
-            list = new List<RemoteEntitySnapshot>(_maxSnapshotsPerEntity);
-            _entities[snapshot.EntityId] = list;
+            ring = new SnapshotRing(_maxSnapshotsPerEntity);
+            _entities[snapshot.EntityId] = ring;
         }
 
-        if (list.Count == 0 || snapshot.ServerTimeSeconds > list[^1].ServerTimeSeconds)
-        {
-            list.Add(snapshot);
-        }
-        else
-        {
-            // 处理偶发乱序包或替换同时间戳包
-            var insertAt = list.Count;
-            for (var i = list.Count - 1; i >= 0; i--)
-            {
-                if (Math.Abs(list[i].ServerTimeSeconds - snapshot.ServerTimeSeconds) < 1e-9)
-                {
-                    list[i] = snapshot;
-                    return;
-                }
-
-                if (list[i].ServerTimeSeconds < snapshot.ServerTimeSeconds)
-                {
-                    insertAt = i + 1;
-                    break;
-                }
-
-                if (i == 0)
-                {
-                    insertAt = 0;
-                }
-            }
-
-            list.Insert(insertAt, snapshot);
-        }
-
-        while (list.Count > _maxSnapshotsPerEntity)
-        {
-            list.RemoveAt(0);
-        }
+        ring.Add(snapshot);
     }
 
     public bool TrySample(uint entityId, double renderServerTimeSeconds, out InterpolatedEntityState state)
@@ -309,7 +359,7 @@ public sealed class EntitySnapshotInterpolator
             var extraDt = Math.Min(dtSinceLast, _maxExtrapolationSeconds);
             var ratio = (float)(extraDt / span);
             var extrapPos = last.Position + (last.Position - prev.Position) * ratio;
-            var extrapYaw = LerpAngleRadians(prev.YawRadians, last.YawRadians, 1f + ratio);
+            var extrapYaw = ExtrapolateAngleRadians(prev.YawRadians, last.YawRadians, ratio);
             state = new InterpolatedEntityState(
                 entityId,
                 extrapPos,
@@ -365,7 +415,7 @@ public sealed class EntitySnapshotInterpolator
         List<uint>? toRemove = null;
         foreach (var pair in _entities)
         {
-            if (pair.Value.Count == 0 || (currentServerTimeSeconds - pair.Value[^1].ServerTimeSeconds) > maxSilentSeconds)
+            if (pair.Value.Count == 0 || (currentServerTimeSeconds - pair.Value.Last.ServerTimeSeconds) > maxSilentSeconds)
             {
                 toRemove ??= [];
                 toRemove.Add(pair.Key);
@@ -387,7 +437,7 @@ public sealed class EntitySnapshotInterpolator
 
     public void Clear() => _entities.Clear();
 
-    private static float LerpAngleRadians(float from, float to, float t)
+    private static float ShortestAngleDelta(float from, float to)
     {
         const float TwoPi = MathF.PI * 2f;
         var diff = (to - from) % TwoPi;
@@ -400,8 +450,14 @@ public sealed class EntitySnapshotInterpolator
             diff += TwoPi;
         }
 
-        return from + diff * Math.Clamp(t, 0f, 1f);
+        return diff;
     }
+
+    private static float LerpAngleRadians(float from, float to, float t) =>
+        from + ShortestAngleDelta(from, to) * Math.Clamp(t, 0f, 1f);
+
+    private static float ExtrapolateAngleRadians(float prev, float last, float ratio) =>
+        last + ShortestAngleDelta(prev, last) * ratio;
 }
 
 public sealed record NetworkSyncOptions(
@@ -420,12 +476,30 @@ public sealed class NetworkSyncCapability : IGameCapability
     public const string PacketReceivedEventTopic = "net.packet";
 
     private readonly List<NetworkPacket> _pollScratch = new(32);
-    private readonly Dictionary<int, List<ChannelSubscription>> _channelHandlers = new();
+    private readonly Dictionary<int, ChannelBucket> _channelHandlers = new();
     private ModularRuntimeContext? _context;
     private double _serverClockOffsetSeconds;
     private long _nextHandlerToken = 1;
 
     private sealed record ChannelSubscription(long TokenId, Action<NetworkPacket> Handler);
+
+    private sealed class ChannelBucket
+    {
+        public readonly List<ChannelSubscription> Entries = [];
+        public ChannelSubscription[] Snapshot = [];
+        public bool Dirty;
+
+        public ChannelSubscription[] GetSnapshot()
+        {
+            if (Dirty)
+            {
+                Snapshot = Entries.Count == 0 ? [] : Entries.ToArray();
+                Dirty = false;
+            }
+
+            return Snapshot;
+        }
+    }
 
     private sealed class ChannelHandlerToken(NetworkSyncCapability owner, int channel, long tokenId) : IDisposable
     {
@@ -516,14 +590,15 @@ public sealed class NetworkSyncCapability : IGameCapability
     public IDisposable RegisterChannelHandler(int channel, Action<NetworkPacket> handler)
     {
         ArgumentNullException.ThrowIfNull(handler);
-        if (!_channelHandlers.TryGetValue(channel, out var list))
+        if (!_channelHandlers.TryGetValue(channel, out var bucket))
         {
-            list = [];
-            _channelHandlers[channel] = list;
+            bucket = new ChannelBucket();
+            _channelHandlers[channel] = bucket;
         }
 
         var token = _nextHandlerToken++;
-        list.Add(new ChannelSubscription(token, handler));
+        bucket.Entries.Add(new ChannelSubscription(token, handler));
+        bucket.Dirty = true;
         return new ChannelHandlerToken(this, channel, token);
     }
 
@@ -550,9 +625,9 @@ public sealed class NetworkSyncCapability : IGameCapability
             for (var i = 0; i < buffer.Count; i++)
             {
                 var packet = buffer[i];
-                if (_channelHandlers.TryGetValue(packet.Channel, out var handlers) && handlers.Count > 0)
+                if (_channelHandlers.TryGetValue(packet.Channel, out var bucket) && bucket.Entries.Count > 0)
                 {
-                    var snapshot = handlers.ToArray();
+                    var snapshot = bucket.GetSnapshot();
                     foreach (var entry in snapshot)
                     {
                         entry.Handler(packet);
@@ -589,18 +664,25 @@ public sealed class NetworkSyncCapability : IGameCapability
 
     private void UnregisterHandler(int channel, long tokenId)
     {
-        if (!_channelHandlers.TryGetValue(channel, out var list))
+        if (!_channelHandlers.TryGetValue(channel, out var bucket))
         {
             return;
         }
 
+        var list = bucket.Entries;
         for (var i = list.Count - 1; i >= 0; i--)
         {
             if (list[i].TokenId == tokenId)
             {
                 list.RemoveAt(i);
+                bucket.Dirty = true;
                 break;
             }
+        }
+
+        if (list.Count == 0)
+        {
+            _channelHandlers.Remove(channel);
         }
     }
 }
