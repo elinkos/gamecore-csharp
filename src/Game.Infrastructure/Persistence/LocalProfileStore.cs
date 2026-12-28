@@ -18,7 +18,7 @@ public sealed class LocalProfileStore
 	public LocalProfileStore(
 		IUserDirectory userDirectory,
 		Func<GameProfileRecord> createProfileRecord,
-		IDiagnosticLogger logger,
+		IDiagnosticLogger? logger = null,
 		string? logicalPath = null)
 		: this(
 			new FileSystemPersistenceStorage(userDirectory),
@@ -31,7 +31,7 @@ public sealed class LocalProfileStore
 	private LocalProfileStore(
 		IPersistenceStorage storage,
 		Func<GameProfileRecord> createProfileRecord,
-		IDiagnosticLogger logger,
+		IDiagnosticLogger? logger = null,
 		string? logicalPath = null)
 	{
 		ArgumentNullException.ThrowIfNull(storage);
@@ -41,7 +41,7 @@ public sealed class LocalProfileStore
 		_logger = logger ?? NullDiagnosticLogger.Instance;
 		_profilePath = string.IsNullOrWhiteSpace(logicalPath)
 			? DefaultProfilePath
-			: logicalPath.Trim();
+			: PersistencePath.NormalizeRelativePath(logicalPath, nameof(logicalPath));
 	}
 
 	public static LocalProfileStore FromStorage(
@@ -98,7 +98,7 @@ public sealed class LocalProfileStore
 			profile = loadedProfile;
 			return true;
 		}
-		catch (Exception exception)
+		catch (Exception exception) when (exception is JsonException or NotSupportedException)
 		{
 			_logger.Warning($"Global profile read failed: {location}. {exception.Message}");
 			profile = null;

@@ -1,5 +1,3 @@
-using System.Collections.Concurrent;
-
 namespace Game.Infrastructure.Persistence;
 
 /// <summary>
@@ -26,7 +24,18 @@ namespace Game.Infrastructure.Persistence;
 /// </summary>
 internal static class PathReadWriteLock
 {
-    private static readonly ConcurrentDictionary<string, ReaderWriterLockSlim> Locks = new(PathComparer);
+    internal sealed class LockEntry(string key)
+    {
+        public string Key { get; } = key;
+        public ReaderWriterLockSlim Slim { get; } = new(LockRecursionPolicy.NoRecursion);
+        public int RefCount;
+        public LinkedListNode<LockEntry>? LruNode;
+    }
+
+    private const int MaxCachedLocks = 256;
+    private static readonly object MapLock = new();
+    private static readonly Dictionary<string, LockEntry> Locks = new(PathComparer);
+    private static readonly LinkedList<LockEntry> LruOrder = new();
 
     private static StringComparer PathComparer =>
         OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
@@ -129,7 +138,10 @@ internal static class PathReadWriteLock
             ? StringComparison.OrdinalIgnoreCase
             : StringComparison.Ordinal;
 
-        return Locks.Keys.Count(key => key.StartsWith(prefix, comparison));
+        lock (MapLock)
+        {
+            return Locks.Keys.Count(key => key.StartsWith(prefix, comparison));
+        }
     }
 
     private static Lease Acquire(string path, bool write)
@@ -137,49 +149,107 @@ internal static class PathReadWriteLock
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
 
         var key = Path.GetFullPath(path);
-        var slim = Locks.GetOrAdd(
-            key,
-            static _ => new ReaderWriterLockSlim(LockRecursionPolicy.NoRecursion));
-
-        if (write)
+        LockEntry entry;
+        lock (MapLock)
         {
-            slim.EnterWriteLock();
-        }
-        else
-        {
-            slim.EnterReadLock();
+            if (!Locks.TryGetValue(key, out entry!))
+            {
+                entry = new LockEntry(key);
+                Locks[key] = entry;
+                entry.LruNode = LruOrder.AddLast(entry);
+            }
+            else if (entry.LruNode is not null)
+            {
+                LruOrder.Remove(entry.LruNode);
+                LruOrder.AddLast(entry.LruNode);
+            }
+
+            entry.RefCount++;
+            EvictIdleEntriesIfNeeded();
         }
 
-        return new Lease(slim, write);
+        try
+        {
+            if (write)
+            {
+                entry.Slim.EnterWriteLock();
+            }
+            else
+            {
+                entry.Slim.EnterReadLock();
+            }
+        }
+        catch
+        {
+            ReleaseRef(entry);
+            throw;
+        }
+
+        return new Lease(entry, write);
+    }
+
+    private static void ReleaseRef(LockEntry entry)
+    {
+        lock (MapLock)
+        {
+            entry.RefCount--;
+            EvictIdleEntriesIfNeeded();
+        }
+    }
+
+    private static void EvictIdleEntriesIfNeeded()
+    {
+        var node = LruOrder.First;
+        while (Locks.Count > MaxCachedLocks && node is not null)
+        {
+            var next = node.Next;
+            var candidate = node.Value;
+            if (candidate.RefCount == 0)
+            {
+                LruOrder.Remove(node);
+                candidate.LruNode = null;
+                Locks.Remove(candidate.Key);
+                candidate.Slim.Dispose();
+            }
+
+            node = next;
+        }
     }
 
     /// <summary>一次性锁租约：释放即退出对应模式的锁；重复 Dispose 安全（幂等）。</summary>
     internal sealed class Lease : IDisposable
     {
         private readonly bool _write;
-        private ReaderWriterLockSlim? _lock;
+        private LockEntry? _entry;
 
-        internal Lease(ReaderWriterLockSlim slim, bool write)
+        internal Lease(LockEntry entry, bool write)
         {
-            _lock = slim;
+            _entry = entry;
             _write = write;
         }
 
         public void Dispose()
         {
-            var slim = Interlocked.Exchange(ref _lock, null);
-            if (slim is null)
+            var entry = Interlocked.Exchange(ref _entry, null);
+            if (entry is null)
             {
                 return;
             }
 
-            if (_write)
+            try
             {
-                slim.ExitWriteLock();
+                if (_write)
+                {
+                    entry.Slim.ExitWriteLock();
+                }
+                else
+                {
+                    entry.Slim.ExitReadLock();
+                }
             }
-            else
+            finally
             {
-                slim.ExitReadLock();
+                ReleaseRef(entry);
             }
         }
     }

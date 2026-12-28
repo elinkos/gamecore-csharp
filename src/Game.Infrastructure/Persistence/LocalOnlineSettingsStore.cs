@@ -29,7 +29,7 @@ public sealed class LocalOnlineSettingsStore
 		_storage = storage;
 		_settingsPath = string.IsNullOrWhiteSpace(logicalPath)
 			? DefaultSettingsPath
-			: logicalPath.Trim();
+			: PersistencePath.NormalizeRelativePath(logicalPath, nameof(logicalPath));
 		_logger = logger ?? NullDiagnosticLogger.Instance;
 	}
 
@@ -89,7 +89,7 @@ public sealed class LocalOnlineSettingsStore
 			_logger.Info($"Loaded online settings from '{location}'.");
 			return true;
 		}
-		catch (Exception exception)
+		catch (Exception exception) when (exception is JsonException or NotSupportedException)
 		{
 			_logger.Warning($"Online settings read failed: {location}. {exception.Message}");
 			settings = null;

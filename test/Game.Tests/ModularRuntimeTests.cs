@@ -197,7 +197,7 @@ public sealed class ModularRuntimeTests
         Assert.Equal(225, restoredDirector.RemainingGold);
 
         // 验证仅组合 STJ Source-Generation 解析器（零反射回退）即可完成信封+自定义节点整包反序列化
-        var strictAotOptions = GameJson.CreateAotOptions(GameCoreJsonContext.PortableDefault, ModularTestsJsonContext.Default);
+        var strictAotOptions = GameJson.CreateAotOptions(FoundationJsonContext.PortableDefault, ModularTestsJsonContext.Default);
         var envelopeViaStrictAot = System.Text.Json.JsonSerializer.Deserialize<ModularSaveEnvelope>(json, strictAotOptions);
         Assert.NotNull(envelopeViaStrictAot);
         var strictWave = envelopeViaStrictAot!.Sections["game.wave_director"].Deserialize(ModularTestsJsonContext.Default.WaveStateSnapshot);
@@ -276,7 +276,7 @@ public sealed class ModularRuntimeTests
         Assert.NotNull(rawJson);
         var downgradedEnvelope = System.Text.Json.JsonSerializer.Deserialize(
             rawJson!,
-            GameCoreJsonContext.PortableDefault.ModularSaveEnvelope)! with
+            FoundationJsonContext.PortableDefault.ModularSaveEnvelope)! with
         {
             Format = "legacy.v0",
             Version = 0,
@@ -285,7 +285,7 @@ public sealed class ModularRuntimeTests
             "saves/slot-1.json",
             System.Text.Json.JsonSerializer.Serialize(
                 downgradedEnvelope,
-                GameCoreJsonContext.PortableDefault.ModularSaveEnvelope));
+                FoundationJsonContext.PortableDefault.ModularSaveEnvelope));
 
         // 升级到 waveSchemaVersion = 2 宿主读档
         var v2Host = CreateHost(waveSchemaVersion: 2);

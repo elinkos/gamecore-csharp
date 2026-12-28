@@ -658,7 +658,10 @@ public sealed class NetworkSyncCapability : IGameCapability
     public void Teardown(ModularRuntimeContext context)
     {
         _channelHandlers.Clear();
+        _channelTopics.Clear();
         RemoteEntities.Clear();
+        LocalSimulationSeconds = 0.0;
+        _serverClockOffsetSeconds = 0.0;
         _context = null;
     }
 

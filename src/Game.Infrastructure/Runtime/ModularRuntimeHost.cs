@@ -26,6 +26,7 @@ public sealed class ModularRuntimeHost : IDisposable
     public const int DefaultSlotCount = 4;
     private const string SlotFileNameFormat = "slot-{0}.json";
     private const string AutoSaveFileName = "autosave.json";
+    private const string NamedSubDirectory = "named";
 
     private readonly IPersistenceStorage _storage;
     private readonly Func<ModularGameRuntime> _createRuntime;
@@ -265,10 +266,17 @@ public sealed class ModularRuntimeHost : IDisposable
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(saveKey);
         var trimmed = saveKey.Trim();
+        if (trimmed.Contains('/') || trimmed.Contains('\\'))
+        {
+            throw new ArgumentException(
+                $"Named save key '{saveKey}' must be a flat key without path separators.",
+                nameof(saveKey));
+        }
+
         var fileName = trimmed.EndsWith(".json", StringComparison.OrdinalIgnoreCase)
             ? trimmed
             : $"{trimmed}.json";
-        return PersistencePath.NormalizeRelativePath($"{_saveDirectory}/{fileName}");
+        return PersistencePath.NormalizeRelativePath($"{_saveDirectory}/{NamedSubDirectory}/{fileName}", nameof(saveKey));
     }
 
     private static void ValidateSlotIndex(int slotIndex)

@@ -104,7 +104,8 @@ public sealed class LocalizationCatalog
 
     private bool TryResolveRaw(string key, out string raw)
     {
-        if (_tables.TryGetValue(ActiveLocale, out var current) && current.TryGetValue(key, out var hit))
+        var trimmed = key.Trim();
+        if (_tables.TryGetValue(ActiveLocale, out var current) && current.TryGetValue(trimmed, out var hit))
         {
             raw = hit;
             return true;
@@ -117,7 +118,7 @@ public sealed class LocalizationCatalog
                 continue;
             }
 
-            if (_tables.TryGetValue(fallback, out var fb) && fb.TryGetValue(key, out hit))
+            if (_tables.TryGetValue(fallback, out var fb) && fb.TryGetValue(trimmed, out hit))
             {
                 raw = hit;
                 return true;

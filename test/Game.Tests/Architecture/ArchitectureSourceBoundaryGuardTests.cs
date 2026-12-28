@@ -372,9 +372,9 @@ public sealed class ArchitectureSourceBoundaryGuardTests
     [Fact]
     public void CoreLayer_HasNoDirectTimeOrRandomCallsOutsideEngineImplementations()
     {
-        var rules = DirectTimeOrRandomPattern.Select(pattern => new SourceScanRule(
+        var foundationRules = DirectTimeOrRandomPattern.Select(pattern => new SourceScanRule(
             "E.core-no-direct-platform-call",
-            "Core rule layer must not read system time or global random directly",
+            "Foundation/Core rule layer must not read system time or global random directly",
             pattern,
             [
                 // 平台能力端口的实现体本身（唯一允许直接访问平台的位置）。
@@ -384,13 +384,22 @@ public sealed class ArchitectureSourceBoundaryGuardTests
                 "Engine/DeterministicRandomService.cs",
             ])).ToList();
 
-        var violations = SourceRuleScanner.Scan(
+        var coreRules = DirectTimeOrRandomPattern.Select(pattern => new SourceScanRule(
+            "E.core-no-direct-platform-call",
+            "Core rule layer must not read system time or global random directly",
+            pattern)).ToList();
+
+        var violations = new List<SourceScanViolation>();
+        violations.AddRange(SourceRuleScanner.Scan(
+            Path.Combine(ArchitectureGuardPaths.SrcRoot, "Game.Foundation"),
+            foundationRules));
+        violations.AddRange(SourceRuleScanner.Scan(
             Path.Combine(ArchitectureGuardPaths.SrcRoot, "Game.Core"),
-            rules);
+            coreRules));
 
         Assert.True(
             violations.Count == 0,
-            "Core rule layer must obtain time/random via injected ports:\n" +
+            "Foundation/Core rule layer must obtain time/random via injected ports:\n" +
             string.Join("\n", violations));
     }
 

@@ -340,10 +340,13 @@ public sealed class StatusEffectContainer
                     var eff = periodicList[i];
                     var effId = eff.Definition.Id;
                     var period = eff.Definition.PeriodTicks;
+                    var startEffSeq = eff.AppliedSequence;
                     var elapsed = 0;
                     while (elapsed < deltaTicks)
                     {
-                        if (!_active.TryGetValue(effId, out var current) || !ReferenceEquals(current, eff))
+                        if (!_active.TryGetValue(effId, out var current)
+                            || !ReferenceEquals(current, eff)
+                            || eff.AppliedSequence != startEffSeq)
                         {
                             break;
                         }

@@ -602,4 +602,122 @@ public sealed class GameplayAbilityTests
         net.PumpInbound(0.1);
         Assert.Equal(1, hits);
     }
+
+    [Fact]
+    public void PostAuditRegression_ExtensionsGuard_LocalizationTrim_StatusReplace_AndPersistencePath()
+    {
+        // 1. 禁止注册保留能力 ID "core.extensions"
+        Assert.Throws<ArgumentException>(() =>
+            new ModularRuntimeBuilder("ext-reserved")
+                .AddCapability(new ReservedIdTestCapability(ModularGameRuntime.ExtensionsSectionId))
+                .Build());
+
+        // 2. "core.extensions": null 必须抛出 FormatInvalid
+        using (var rt = new ModularRuntimeBuilder("ext-null").Build())
+        {
+            var ex = Assert.Throws<ModularSaveMigrationException>(() =>
+                rt.RestoreFromJson("""{"format":"modular-game.v1","version":1,"gameId":"ext-null","savedAtUtc":"2026-12-15T00:00:00Z","sections":{"core.extensions":null}}"""));
+            Assert.Equal(Game.Core.Persistence.SaveDiagnosticCodes.FormatInvalid, ex.DiagnosticCode);
+        }
+
+        // 3. capability.Restore 抛错时，Context.Extensions 必须回滚为原值
+        using (var rt = new ModularRuntimeBuilder("ext-rollback")
+                   .AddCapability(new ThrowingRestoreCapability())
+                   .Build())
+        {
+            rt.Context.Extensions.SetRaw("keep", "1");
+            Assert.Throws<InvalidOperationException>(() =>
+                rt.RestoreFromJson("""{"format":"modular-game.v1","version":1,"gameId":"ext-rollback","savedAtUtc":"2026-12-15T00:00:00Z","sections":{"core.extensions":{"version":1,"payloadJson":"{\"entries\":{\"keep\":\"99\"}}"},"test.throw":{"version":1,"payloadJson":"{}"}}}"""));
+            Assert.True(rt.Context.Extensions.TryGetRaw("keep", out var kept));
+            Assert.Equal("1", kept);
+        }
+
+        // 4. LocalizationCatalog 查询自动 Trim key
+        var loc = new Game.Core.Localization.LocalizationCatalog(
+            "zh",
+            new Dictionary<string, IReadOnlyDictionary<string, string>>
+            {
+                ["zh"] = new Dictionary<string, string> { [" greet "] = "你好" },
+            });
+        Assert.True(loc.HasKey("  greet  "));
+        Assert.Equal("你好", loc.Format(" greet "));
+
+        // 5. StatusEffect Replace 回调内再次 Apply 不会复用旧 elapsed 继续触发周期
+        var status = new Game.Core.StatusEffects.StatusEffectContainer([
+            new Game.Core.StatusEffects.StatusEffectDefinition(
+                "burn",
+                ["debuff.burn"],
+                Game.Core.StatusEffects.StatusEffectStackPolicy.Replace,
+                MaxStacks: 1,
+                PeriodTicks: 2,
+                PeriodicAttributeId: "hp",
+                PeriodicDelta: -10),
+        ]);
+        var triggerCount = 0;
+        status.PeriodicTriggered += _ =>
+        {
+            triggerCount++;
+            if (triggerCount == 1)
+            {
+                status.Apply("burn", 10);
+            }
+        };
+        status.Apply("burn", 10);
+        status.Tick(5);
+        Assert.Equal(1, triggerCount);
+
+        // 6. GameplayAbilityCapability.Teardown 解除上下文绑定；Restore 拒绝负 RemainingPhaseTicks
+        var gasCap = new GameplayAbilityCapability([], [new AbilityAttributeSpec("hp", 0, 100, 100)]);
+        var periodicEventsAfterDispose = 0;
+        using (var rt = new ModularRuntimeBuilder("gas-teardown").AddCapability(gasCap).Build())
+        {
+            rt.Context.Events.Subscribe<AbilityPeriodicAppliedEvent>(
+                GameplayAbilitySystem.PeriodicAppliedEventTopic,
+                _ => periodicEventsAfterDispose++);
+            Assert.Equal(100, gasCap.System.GetAttributeCurrent("hp"));
+        }
+        gasCap.System.HandlePeriodicTrigger(new Game.Core.StatusEffects.StatusEffectPeriodicTrigger("burn", "hp", -10, 1));
+        Assert.Equal(0, periodicEventsAfterDispose);
+        Assert.Throws<InvalidOperationException>(() =>
+            gasCap.System.Restore(new AbilitySystemSnapshot(
+                NextInstanceSeq: 2,
+                AttributeBases: new Dictionary<string, double> { ["hp"] = 100 },
+                LooseTags: [],
+                Cooldowns: [],
+                ActiveAbilities: [new ActiveAbilityRecord("x", 1, AbilityPhase.Active, RemainingPhaseTicks: -1, ElapsedTicks: 0)])));
+
+        // 7. PersistencePath 拒绝 "CON .txt" 与非法文件名字符；ModularRuntimeHost.SaveNamed 隔离且拒绝路径分隔符
+        var storage = new Game.Infrastructure.Persistence.InMemoryPersistenceStorage();
+        var host = new Game.Infrastructure.Runtime.ModularRuntimeHost(
+            storage,
+            () => new ModularRuntimeBuilder("named-test").Build());
+        host.StartNew();
+        Assert.Throws<ArgumentException>(() => host.SaveNamed("CON .txt"));
+        Assert.Throws<ArgumentException>(() => host.SaveNamed("bad<name"));
+        Assert.Throws<ArgumentException>(() => host.SaveNamed("sub/dir"));
+        var namedPath = host.SaveNamed("slot-1");
+        Assert.Contains("/named/", namedPath.Replace('\\', '/'), StringComparison.Ordinal);
+        Assert.False(host.HasSlot(1));
+        Assert.True(host.HasNamed("slot-1"));
+    }
+
+    private sealed class ReservedIdTestCapability(string id) : IGameCapability
+    {
+        public string Id => id;
+        public int SchemaVersion => 1;
+        public void Setup(ModularRuntimeContext context) { }
+        public void Teardown(ModularRuntimeContext context) { }
+        public bool TrySave(out ModularSectionPayload? payload) { payload = null; return false; }
+        public void Restore(ModularSectionPayload payload) { }
+    }
+
+    private sealed class ThrowingRestoreCapability : IGameCapability
+    {
+        public string Id => "test.throw";
+        public int SchemaVersion => 1;
+        public void Setup(ModularRuntimeContext context) { }
+        public void Teardown(ModularRuntimeContext context) { }
+        public bool TrySave(out ModularSectionPayload? payload) { payload = null; return false; }
+        public void Restore(ModularSectionPayload payload) => throw new InvalidOperationException("boom");
+    }
 }

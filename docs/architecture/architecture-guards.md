@@ -122,10 +122,10 @@ E2 已迁移（2026-11-06，Step 3）：Activity/Dungeon/Economy/Quest 状态方
 
 | ID | 规则 | 依据 | 建立时基线 |
 |---|---|---|---|
-| I1 | `src/StoryDsl.Runtime`、`src/Game.Core`、`src/Game.Content`、`src/Game.Application`、`src/Game.Infrastructure`、`src/Game.Headless` 的 `.csproj` 禁止出现 `Godot.NET.Sdk`、`GodotSharp`、`Game.Godot`、`engine-free-rpg.csproj` | 核心层的可移植性不能靠"本机刚好装了引擎"；任何一条引擎 SDK/程序集/宿主工程引用都会把引擎变成构建依赖 | 0 命中（`CoreProjects_DoNotDeclareEngineSdkOrReferenceEngineHost`） |
-| I2 | `engine-free-core.sln` 必须存在，且只能包含上述六个核心项目外加三个测试项目；禁止出现 `engine-free-rpg.csproj`、`Game.Godot`、`Godot` 字样 | 需要一条与宿主解决方案分离的、可在无引擎环境复现的构建/测试入口 | 0 命中，9 个项目（`EngineFreeCoreSolution_ExistsAndExcludesEngineHost`） |
-| I3 | 上述六个核心 `.csproj` 必须恰好声明 `<TargetFrameworks>net8.0;net10.0</TargetFrameworks>`；单目标、缺项、多项均违规 | 核心要适配任何以 net8 / net10 为目标的 C# 引擎宿主，就不能只绑定 `net10.0`；退回单目标会让部分宿主直接无法引用 | 6/6 合规（`PortabilityGuardTests.CoreProjects_MultiTargetNet8AndNet10`，2026-12-01 建立） |
-| I4 | 上述六个核心 `.csproj` 与根 `Directory.Build.props` 禁止声明白名单之外的 `PackageReference`（白名单仅 `System.Text.Json`，且只用于 `net8.0` 目标补齐基础库） | 第三方包与引擎自带程序集的版本冲突是跨引擎宿主最常见的断裂点，核心保持零第三方依赖 | 0 命中（`PortabilityGuardTests.CoreProjects_DeclareOnlyAllowlistedPackages`，2026-12-01 建立） |
+| I1 | `src/Game.Foundation`、`src/StoryDsl.Runtime`、`src/Game.Core`、`src/Game.Content`、`src/Game.Application`、`src/Game.Infrastructure`、`src/Game.Headless` 的 `.csproj` 禁止出现 `Godot.NET.Sdk`、`GodotSharp`、`Game.Godot`、`engine-free-rpg.csproj` | 核心层的可移植性不能靠"本机刚好装了引擎"；任何一条引擎 SDK/程序集/宿主工程引用都会把引擎变成构建依赖 | 0 命中（`CoreProjects_DoNotDeclareEngineSdkOrReferenceEngineHost`） |
+| I2 | `engine-free-core.sln` 必须存在，且只能包含上述七个核心项目外加三个测试项目；禁止出现 `engine-free-rpg.csproj`、`Game.Godot`、`Godot` 字样 | 需要一条与宿主解决方案分离的、可在无引擎环境复现的构建/测试入口 | 0 命中，10 个项目（`EngineFreeCoreSolution_ExistsAndExcludesEngineHost`） |
+| I3 | 上述七个核心 `.csproj` 必须恰好声明 `<TargetFrameworks>net8.0;net10.0</TargetFrameworks>`；单目标、缺项、多项均违规 | 核心要适配任何以 net8 / net10 为目标的 C# 引擎宿主，就不能只绑定 `net10.0`；退回单目标会让部分宿主直接无法引用 | 7/7 合规（`PortabilityGuardTests.CoreProjects_MultiTargetNet8AndNet10`） |
+| I4 | 上述七个核心 `.csproj` 与根 `Directory.Build.props` 禁止声明白名单之外的 `PackageReference`（白名单仅 `System.Text.Json`，且只用于 `Game.Core` 的 `net8.0` 目标补齐基础库；`Game.Foundation` 双目标零 NuGet） | 第三方包与引擎自带程序集的版本冲突是跨引擎宿主最常见的断裂点，核心保持零第三方依赖 | 0 命中（`PortabilityGuardTests.CoreProjects_DeclareOnlyAllowlistedPackages`，2026-12-01 建立） |
 | I5 | `scripts/run-framework-validation.ps1`、`tools/Apply-ContentPromotion.ps1`、`tools/Export-ContentDiagnostics.ps1` 中每处 `dotnet run` 必须带 `--framework net10.0`；`addons/jyxr_tools/jyxr_tools_plugin.gd` 的内容检查命令必须带 `--framework` 与 `net10.0`（并入 H11） | `Game.Headless` 自 2026-12-01 起为多目标项目，不带 `--framework` 的 `dotnet run` 会被 SDK 直接拒绝，入口静默失效 | 3 个脚本 3 处 + 插件 1 处全部带框架（`PortabilityGuardTests.HeadlessInvocationScripts_SpecifyTargetFramework`，2026-12-01 建立） |
 | I6 | 五个 `Local*Store` 与 `UserSettingsRecord` / `OnlineSettingsRecord` 的声明必须位于 `src/Game.Infrastructure/Persistence/`；`src/Game.Godot` 不得声明 `class Local*Store`；核心六项目源码不得出现 `"user://` 与 `"res://` 字面量 | 存储是基座能力而非宿主能力：换引擎时只需实现一个 `IUserDirectory` 适配器，不必重写存档/profile/设置/在线身份；引擎路径协议字面量只允许存在于宿主适配器 `GodotUserDirectory` | 全部通过（`LocalStoresAndRecords_AreDeclaredOnlyInInfrastructurePersistence`、`CoreProjects_HaveNoEnginePathProtocolLiterals`，2026-12-01 建立；负例：Godot 侧伪造 `class LocalSaveStore`、核心植入 `"user://` 均报红） |
 | I7 | `src/Game.Content` 下除 `Loading/ContentSource.cs`（`FileSystemContentSource` 与接口同文件）外，任何 `.cs` 不得出现 `File.` / `Directory.` 的 IO 调用 | 内容装载只能经 `IContentSource` 端口；原 `JsonContentLoader.LoadFromFile` 绕过端口直接读盘，2026-12-01 移除，整包 JSON 改用零 IO 的 `LoadFromJson(string)` | 0 命中（`GameContent_ReadsContentOnlyThroughContentSource`，2026-12-01 建立；规划者复核：`JsonContentLoader.cs` 植入 `File.Exists` → 报红，恢复后哈希一致） |
@@ -138,7 +138,7 @@ E2 已迁移（2026-11-06，Step 3）：Activity/Dungeon/Economy/Quest 状态方
 
 | ID | 规则 | 豁免（显式清单，只减不增） | 建立时基线 |
 |---|---|---|---|
-| J1 | `Game.Core`/`Game.Application`/`Game.Infrastructure` 源码禁止 `DateTime.UtcNow`、`DateTime.Now`、`DateTime.Today`、`DateTimeOffset.UtcNow`、`DateTimeOffset.Now`（`.Date` 经前缀一并覆盖） | `Game.Core`：仅 `Abstractions/IClock.cs`（时钟端口实现）。`Game.Infrastructure`：当前**为空**（`HttpOnlineService`、`LocalSaveStore` 已改走注入 `IClock`）。`Game.Headless` 不在扫描范围 | 0 命中（`CoreApplicationInfrastructure_HaveNoDirectSystemTimeReads`） |
+| E1 / J1 | `Game.Foundation`/`Game.Core`/`Game.Application`/`Game.Infrastructure` 源码禁止 `DateTime.UtcNow`、`DateTime.Now`、`DateTime.Today`、`DateTimeOffset.UtcNow`、`DateTimeOffset.Now`（`.Date` 经前缀一并覆盖） | `Game.Foundation`：E1 豁免 `Abstractions/IClock.cs`、`Engine/SystemRandomService.cs`、`Engine/DeterministicRandomService.cs`；J1 仅豁免 `Abstractions/IClock.cs`。`Game.Core`/`Game.Application`/`Game.Infrastructure`：当前**为空**。`Game.Headless` 不在扫描范围 | 0 命中（`CoreApplicationInfrastructure_HaveNoDirectSystemTimeReads`、`CoreLayer_HasNoDirectTimeOrRandomCallsOutsideEngineImplementations`） |
 | J2 | 端口实现“非空转”校验：`Abstractions/IClock.cs` 必须存在且确实含系统时间读取；它只应因文件豁免而不被 J1 报告 | — | 通过（`ClockPortImplementation_IsTheOnlyAllowedSystemClockRead`） |
 | J3 | `src/Game.Godot` 源码同样禁止上述五种直接系统时间读取；宿主只能经 `Game.Godot.HostClock`（宿主保存的 `IClock` 实例，与 `GameSession` 注入的是同一对象）与 `DailyResetCalendar` 取时间 | 见下「J 组宿主豁免表」，当前 2 个文件 | 0 命中（`GodotHost_HaveNoDirectSystemTimeReads`）；扫描根由 `ArchitectureGuardPaths.SrcRoot`（`<repo>/src`）拼 `Game.Godot` 得到，确认覆盖宿主目录 |
 | J4 | 宿主豁免完整性：每条 `GodotTimeExemptions` 必须指向真实存在的宿主源文件，且以 `src/Game.Godot/<相对路径>` 原文出现在本文档 J 组豁免表 | — | 通过（`GodotTimeExemptions_AreExistingHostFilesRegisteredInDocs`） |
@@ -199,8 +199,7 @@ dotnet test engine-free-rpg.sln --no-build --nologo
 # 只跑架构守卫
 dotnet test test\Game.Tests --no-build --nologo --filter "FullyQualifiedName~Architecture"
 
-# net8.0 运行时按需验证（需要 .NET 8 运行时；-DotnetRoot 指向任意含 .NET 8 的独立目录，不要求装到系统）
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/Invoke-Net8RuntimeValidation.ps1 -DotnetRoot <dotnet8 目录>
+# net8.0 运行时按需验证（本仓库未内置验证脚本；可安装 .NET 8 运行时或指定含 .NET 8 的 DOTNET_ROOT 后运行测试）
 ```
 
 守卫找不到仓库根（`Directory.Build.props` + `src/Game.Core/Game.Core.csproj`）或源码目录时**必须失败**，不允许静默跳过（`ArchitectureGuardPaths`）。仓库根定位不再依赖 `engine-free-rpg.sln`，因此只检出核心子树时守卫照常运行。

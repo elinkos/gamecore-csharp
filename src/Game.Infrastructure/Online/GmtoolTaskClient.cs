@@ -9,10 +9,14 @@ namespace Game.Infrastructure.Online;
 
 public sealed record GmtoolTaskClientOptions(string BaseUrl, string AccessToken)
 {
+    public bool RequireHttps { get; init; } = true;
+    public int TimeoutMilliseconds { get; init; } = 10000;
+
     public GmtoolTaskClientOptions Normalize() => this with
     {
-        BaseUrl = string.IsNullOrWhiteSpace(BaseUrl) ? "http://127.0.0.1:8080" : BaseUrl.TrimEnd('/'),
+        BaseUrl = string.IsNullOrWhiteSpace(BaseUrl) ? "http://127.0.0.1:8080" : BaseUrl.Trim().TrimEnd('/'),
         AccessToken = AccessToken?.Trim() ?? string.Empty,
+        TimeoutMilliseconds = Math.Clamp(TimeoutMilliseconds, 500, 120000),
     };
 }
 
@@ -29,6 +33,13 @@ public sealed class GmtoolTaskClient
             || (baseUri.Scheme != Uri.UriSchemeHttp && baseUri.Scheme != Uri.UriSchemeHttps))
         {
             throw new ArgumentException($"Gmtool BaseUrl must be an absolute http/https URI: '{_options.BaseUrl}'.", nameof(options));
+        }
+
+        if (_options.RequireHttps && baseUri.Scheme == Uri.UriSchemeHttp && !baseUri.IsLoopback)
+        {
+            throw new ArgumentException(
+                $"Gmtool BaseUrl must use HTTPS for non-loopback hosts when RequireHttps is enabled: '{_options.BaseUrl}'.",
+                nameof(options));
         }
     }
 
@@ -154,13 +165,15 @@ public sealed class GmtoolTaskClient
                 "application/json");
         }
 
-        using var response = await _httpClient.SendAsync(request, cancellationToken);
-        var payload = await response.Content.ReadAsStringAsync(cancellationToken);
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeoutCts.CancelAfter(_options.TimeoutMilliseconds);
+        using var response = await _httpClient.SendAsync(request, timeoutCts.Token);
         if (!response.IsSuccessStatusCode)
         {
-            var snippet = payload.Length > 512 ? payload[..512] + "...(truncated)" : payload;
-            throw new HttpRequestException($"gmtool task request failed with {(int)response.StatusCode}: {snippet}");
+            throw new HttpRequestException($"gmtool task request failed with {(int)response.StatusCode} ({response.ReasonPhrase}).");
         }
+
+        var payload = await response.Content.ReadAsStringAsync(timeoutCts.Token);
 
         return JsonSerializer.Deserialize(payload, responseTypeInfo)
             ?? throw new InvalidOperationException("gmtool task response was empty.");

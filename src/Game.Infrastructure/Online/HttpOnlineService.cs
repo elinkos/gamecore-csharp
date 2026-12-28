@@ -41,6 +41,11 @@ public sealed class HttpOnlineService : IOnlineService, IDisposable
         ArgumentNullException.ThrowIfNull(options);
         _httpClient = httpClient;
         _options = options.Normalize();
+        if (_options.Enabled)
+        {
+            ValidateTransportSecurity(_httpClient.BaseAddress, _options, nameof(options));
+        }
+
         _logger = logger ?? NullDiagnosticLogger.Instance;
         _clock = clock ?? SystemClock.Instance;
         _ownsClient = ownsClient;
@@ -593,11 +598,7 @@ public sealed class HttpOnlineService : IOnlineService, IDisposable
 
         var timestamp = _clock.UtcNow.ToUnixTimeSeconds();
         var timestampText = timestamp.ToString(CultureInfo.InvariantCulture);
-        var pathAndQuery = request.RequestUri is null
-            ? "/"
-            : request.RequestUri.IsAbsoluteUri
-                ? request.RequestUri.PathAndQuery
-                : "/" + request.RequestUri.OriginalString.TrimStart('/');
+        var pathAndQuery = ResolveCanonicalPathAndQuery(request.RequestUri, _httpClient.BaseAddress);
         var signature = CreateSignature(request.Method.Method, pathAndQuery, guestId, timestampText, body, secret);
         request.Headers.TryAddWithoutValidation(_options.BattleReportSignatureTimestampHeader, timestampText);
         request.Headers.TryAddWithoutValidation(_options.BattleReportSignatureHeader, signature);
@@ -641,6 +642,54 @@ public sealed class HttpOnlineService : IOnlineService, IDisposable
         return options.Normalize();
     }
 
+    private static string ResolveCanonicalPathAndQuery(Uri? requestUri, Uri? baseAddress)
+    {
+        if (requestUri is null)
+        {
+            return "/";
+        }
+
+        if (requestUri.IsAbsoluteUri)
+        {
+            return requestUri.PathAndQuery;
+        }
+
+        if (baseAddress is not null && Uri.TryCreate(baseAddress, requestUri, out var combined))
+        {
+            return combined.PathAndQuery;
+        }
+
+        return "/" + requestUri.OriginalString.TrimStart('/');
+    }
+
+    private static void ValidateTransportSecurity(Uri? clientBaseAddress, HttpOnlineServiceOptions options, string paramName)
+    {
+        if (!options.RequireHttps)
+        {
+            return;
+        }
+
+        if (clientBaseAddress is not null && clientBaseAddress.IsAbsoluteUri)
+        {
+            ValidateHttpsUri(clientBaseAddress, paramName);
+        }
+
+        if (Uri.TryCreate(options.BaseUrl.TrimEnd('/') + "/", UriKind.Absolute, out var optionsBaseUri))
+        {
+            ValidateHttpsUri(optionsBaseUri, paramName);
+        }
+    }
+
+    private static void ValidateHttpsUri(Uri uri, string paramName)
+    {
+        if (uri.Scheme == Uri.UriSchemeHttp && !uri.IsLoopback)
+        {
+            throw new ArgumentException(
+                $"Online BaseUrl must use HTTPS for non-loopback hosts when RequireHttps is enabled: '{uri}'.",
+                paramName);
+        }
+    }
+
     private static HttpClient CreateClient(HttpOnlineServiceOptions options)
     {
         var baseUrl = options.BaseUrl.TrimEnd('/') + "/";
@@ -650,11 +699,9 @@ public sealed class HttpOnlineService : IOnlineService, IDisposable
             throw new ArgumentException($"Online BaseUrl must be an absolute http/https URI: '{options.BaseUrl}'.", nameof(options));
         }
 
-        if (options.RequireHttps && baseUri.Scheme == Uri.UriSchemeHttp && !baseUri.IsLoopback)
+        if (options.Enabled && options.RequireHttps)
         {
-            throw new ArgumentException(
-                $"Online BaseUrl must use HTTPS for non-loopback hosts when RequireHttps is enabled: '{options.BaseUrl}'.",
-                nameof(options));
+            ValidateHttpsUri(baseUri, nameof(options));
         }
 
         return new()

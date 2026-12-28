@@ -736,6 +736,82 @@ public sealed class HttpOnlineServiceTests
                 TimeoutMilliseconds: 3000,
                 FallbackOffline: true,
                 BattleReportSigningSecret: "k")));
+
+        // 注入 HttpClient 重载同样必须拒绝非回环 HTTP
+        using var insecureClient = new HttpClient { BaseAddress = new Uri("http://example.com/api/") };
+        Assert.Throws<ArgumentException>(() =>
+            new HttpOnlineService(
+                insecureClient,
+                new HttpOnlineServiceOptions(
+                    Enabled: true,
+                    BaseUrl: "https://example.com/api",
+                    TimeoutMilliseconds: 3000,
+                    FallbackOffline: true,
+                    BattleReportSigningSecret: "k")));
+
+        // Disabled 配置不应因 BaseUrl 为 HTTP 而提前抛错
+        using var disabledSvc = new HttpOnlineService(new HttpOnlineServiceOptions(
+            Enabled: false,
+            BaseUrl: "http://example.com/api",
+            TimeoutMilliseconds: 3000,
+            FallbackOffline: true,
+            BattleReportSigningSecret: string.Empty));
+        Assert.NotNull(disabledSvc);
+
+        // GmtoolTaskClient 拒绝非回环 HTTP
+        using var gmClient = new HttpClient();
+        Assert.Throws<ArgumentException>(() =>
+            new GmtoolTaskClient(gmClient, new GmtoolTaskClientOptions("http://gm.example.com", "secret")));
+    }
+
+    [Fact]
+    public async Task HttpOnlineService_V2SignatureIncludesBaseAddressPathPrefix()
+    {
+        var capturedPath = string.Empty;
+        var capturedSig = string.Empty;
+        var capturedTs = string.Empty;
+        var clock = new FixedTestClock(DateTimeOffset.FromUnixTimeSeconds(1700000000));
+        using var handler = new CapturingHttpMessageHandler(req =>
+        {
+            capturedPath = req.RequestUri!.PathAndQuery;
+            capturedSig = req.Headers.GetValues(HttpOnlineServiceOptions.DefaultBattleReportSignatureHeader).Single();
+            capturedTs = req.Headers.GetValues(HttpOnlineServiceOptions.DefaultBattleReportSignatureTimestampHeader).Single();
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(
+                    "{\"schemaVersion\":1,\"rewardId\":\"r1\",\"status\":\"claimed\",\"message\":\"ok\"}",
+                    Encoding.UTF8,
+                    "application/json"),
+            };
+        });
+        using var client = new HttpClient(handler) { BaseAddress = new Uri("https://example.com/api/") };
+        using var service = new HttpOnlineService(
+            client,
+            new HttpOnlineServiceOptions(
+                Enabled: true,
+                BaseUrl: "https://example.com/api",
+                TimeoutMilliseconds: 3000,
+                FallbackOffline: true,
+                BattleReportSigningSecret: "k"),
+            clock: clock);
+
+        var result = await service.ClaimRewardAsync(GuestId, "r1");
+        Assert.NotNull(result);
+        Assert.Equal("/api/rewards/r1/claim", capturedPath);
+        Assert.Equal("1700000000", capturedTs);
+        Assert.Equal(SignRequest("POST", "/api/rewards/r1/claim", GuestId, "1700000000", string.Empty, "k"), capturedSig);
+    }
+
+    private sealed class CapturingHttpMessageHandler(
+        Func<HttpRequestMessage, HttpResponseMessage> responder) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(responder(request));
+    }
+
+    private sealed class FixedTestClock(DateTimeOffset utcNow) : Game.Core.Abstractions.IClock
+    {
+        public DateTimeOffset UtcNow => utcNow;
     }
 
     private static string SignRequest(

@@ -12,19 +12,19 @@ public sealed class LocalUserSettingsStore
 	private readonly IDiagnosticLogger _logger;
 	private readonly string _settingsPath;
 
-	public LocalUserSettingsStore(IUserDirectory userDirectory, IDiagnosticLogger logger, string? logicalPath = null)
+	public LocalUserSettingsStore(IUserDirectory userDirectory, IDiagnosticLogger? logger = null, string? logicalPath = null)
 		: this(new FileSystemPersistenceStorage(userDirectory), logger, logicalPath)
 	{
 	}
 
-	private LocalUserSettingsStore(IPersistenceStorage storage, IDiagnosticLogger logger, string? logicalPath = null)
+	private LocalUserSettingsStore(IPersistenceStorage storage, IDiagnosticLogger? logger = null, string? logicalPath = null)
 	{
 		ArgumentNullException.ThrowIfNull(storage);
 		_storage = storage;
 		_logger = logger ?? NullDiagnosticLogger.Instance;
 		_settingsPath = string.IsNullOrWhiteSpace(logicalPath)
 			? DefaultSettingsPath
-			: logicalPath.Trim();
+			: PersistencePath.NormalizeRelativePath(logicalPath, nameof(logicalPath));
 	}
 
 	public static LocalUserSettingsStore FromStorage(
@@ -82,7 +82,7 @@ public sealed class LocalUserSettingsStore
 			_logger.Info($"Loaded user settings from '{location}'.");
 			return true;
 		}
-		catch (Exception exception)
+		catch (Exception exception) when (exception is JsonException or NotSupportedException)
 		{
 			_logger.Warning($"User settings read failed: {location}. {exception.Message}");
 			settings = null;

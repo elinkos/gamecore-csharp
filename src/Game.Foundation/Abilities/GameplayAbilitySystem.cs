@@ -291,7 +291,7 @@ public sealed class GameplayAbilitySystem
 
     internal bool HasExplicitStatusEffects => _explicitStatusEffects is not null;
 
-    internal void BindContext(ModularRuntimeContext context) => _runtimeContext = context;
+    internal void BindContext(ModularRuntimeContext? context) => _runtimeContext = context;
 
     /// <summary>响应状态效果系统的周期触发（DoT / HoT），按属性上下限调整基础值并发布事件。</summary>
     public void HandlePeriodicTrigger(StatusEffectPeriodicTrigger trigger)
@@ -965,7 +965,7 @@ public sealed class GameplayAbilitySystem
                 throw new InvalidOperationException("AbilitySystemSnapshot contains a null or blank active ability record.");
             }
 
-            if (act.InstanceSeq < 1 || act.ElapsedTicks < 0 || !Enum.IsDefined(act.Phase))
+            if (act.InstanceSeq < 1 || act.ElapsedTicks < 0 || act.RemainingPhaseTicks < 0 || !Enum.IsDefined(act.Phase))
             {
                 throw new InvalidOperationException($"AbilitySystemSnapshot contains invalid active ability record for '{act.AbilityId}'.");
             }
@@ -1498,6 +1498,7 @@ public sealed class GameplayAbilityCapability : IGameCapability
     {
         _periodicSubscription?.Dispose();
         _periodicSubscription = null;
+        System.BindContext(null);
     }
 
     public bool TrySave(out ModularSectionPayload? payload)

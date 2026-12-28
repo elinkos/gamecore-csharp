@@ -620,8 +620,15 @@ public sealed class ModularGameRuntime : IDisposable
         }
 
         GameExtensionState? stagedExtensions = null;
-        if (migratedEnvelope.Sections.TryGetValue(ExtensionsSectionId, out var extPayload) && extPayload is not null)
+        if (migratedEnvelope.Sections.TryGetValue(ExtensionsSectionId, out var extPayload))
         {
+            if (extPayload is null)
+            {
+                throw new ModularSaveMigrationException(
+                    SaveDiagnosticCodes.FormatInvalid,
+                    $"Section '{ExtensionsSectionId}' payload cannot be null.");
+            }
+
             if (extPayload.Version != 1)
             {
                 throw new ModularSaveMigrationException(
@@ -664,6 +671,9 @@ public sealed class ModularGameRuntime : IDisposable
             staged.Add((capability, migratedPayload));
         }
 
+        var priorExtensions = Context.Extensions.Entries.Count == 0
+            ? null
+            : new Dictionary<string, string>(Context.Extensions.Entries, StringComparer.Ordinal);
         Context.Extensions.Clear();
         if (stagedExtensions is not null)
         {
@@ -673,9 +683,25 @@ public sealed class ModularGameRuntime : IDisposable
             }
         }
 
-        foreach (var (capability, payload) in staged)
+        try
         {
-            capability.Restore(payload);
+            foreach (var (capability, payload) in staged)
+            {
+                capability.Restore(payload);
+            }
+        }
+        catch
+        {
+            Context.Extensions.Clear();
+            if (priorExtensions is not null)
+            {
+                foreach (var entry in priorExtensions)
+                {
+                    Context.Extensions.SetRaw(entry.Key, entry.Value);
+                }
+            }
+
+            throw;
         }
     }
 
@@ -763,6 +789,13 @@ public sealed class ModularRuntimeBuilder
         foreach (var cap in _capabilities)
         {
             var id = cap.Id.Trim();
+            if (string.Equals(id, ModularGameRuntime.ExtensionsSectionId, StringComparison.Ordinal))
+            {
+                throw new ArgumentException(
+                    $"Capability ID '{ModularGameRuntime.ExtensionsSectionId}' is reserved for runtime extensions.",
+                    "capabilities");
+            }
+
             if (!byId.TryAdd(id, cap))
             {
                 throw new ArgumentException($"Duplicate capability ID '{id}'.", "capabilities");

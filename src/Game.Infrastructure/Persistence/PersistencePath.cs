@@ -40,6 +40,7 @@ internal static class PersistencePath
             if (segment.Contains(':')
                 || segment.EndsWith('.')
                 || segment.EndsWith(' ')
+                || HasInvalidFileNameChar(segment)
                 || IsWindowsReservedDeviceName(segment))
             {
                 throw new ArgumentException(
@@ -60,10 +61,23 @@ internal static class PersistencePath
         return string.Join('/', canonical);
     }
 
+    private static bool HasInvalidFileNameChar(string segment)
+    {
+        foreach (var ch in segment)
+        {
+            if (ch < 32 || ch is '<' or '>' or '"' or '|' or '?' or '*')
+            {
+                return true;
+            }
+        }
+
+        return segment.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0;
+    }
+
     private static bool IsWindowsReservedDeviceName(string segment)
     {
         var dot = segment.IndexOf('.');
-        var stem = dot >= 0 ? segment[..dot] : segment;
+        var stem = (dot >= 0 ? segment[..dot] : segment).TrimEnd(' ', '.');
         if (stem.Length is < 3 or > 4)
         {
             return false;

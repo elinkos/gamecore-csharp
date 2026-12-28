@@ -6,12 +6,13 @@
 
 ## 1. 分层与依赖方向
 
-核心解决方案 `engine-free-core.sln` 只包含以下项目，全部是普通 `Microsoft.NET.Sdk` 工程（多目标 `net8.0;net10.0`，见 §2.1），没有任何引擎 SDK，也不引用任何第三方 NuGet 包（唯一例外是 `net8.0` 目标下的 `System.Text.Json` 基础库补齐包）：
+核心解决方案 `engine-free-core.sln` 只包含以下七个核心项目，全部是普通 `Microsoft.NET.Sdk` 工程（多目标 `net8.0;net10.0`，见 §2.1），没有任何引擎 SDK，也不引用任何第三方 NuGet 包（唯一例外是 `Game.Core` 在 `net8.0` 目标下补齐 `System.Text.Json`）：
 
 | 层 | 项目 | 项目引用 |
 |---|---|---|
+| 基础底座 | `src/Game.Foundation` | 无（零 NuGet，类型沿用 `Game.Core.*` 命名空间以保持源码兼容） |
 | DSL | `src/StoryDsl.Runtime` | 无 |
-| 内核 | `src/Game.Core` | StoryDsl.Runtime |
+| 内核 | `src/Game.Core` | Game.Foundation、StoryDsl.Runtime |
 | 内容 | `src/Game.Content` | Game.Core、StoryDsl.Runtime |
 | 应用 | `src/Game.Application` | Game.Core、StoryDsl.Runtime |
 | 基础设施 | `src/Game.Infrastructure` | Game.Application、Game.Core |
@@ -37,12 +38,12 @@ dotnet run --project src/Game.Headless --framework net10.0 -- --data data --game
 
 ### 2.1 多目标框架（`net8.0;net10.0`）
 
-六个核心项目同时编译 `net8.0` 与 `net10.0`：任何能以 net8 或 net10 为目标的 C# 引擎宿主都能直接引用核心，宿主按自身框架自动拿到对应的一份。默认流程**不需要** .NET 8——每次 `dotnet build engine-free-core.sln` 都会同时编译两个目标，`net8.0` 下的 API 回归在编译期即被拦截。
+七个核心项目同时编译 `net8.0` 与 `net10.0`：任何能以 net8 或 net10 为目标的 C# 引擎宿主都能直接引用核心，宿主按自身框架自动拿到对应的一份。默认流程**不需要** .NET 8——每次 `dotnet build engine-free-core.sln` 都会同时编译两个目标，`net8.0` 下的 API 回归在编译期即被拦截。
 
 - 测试项目保持默认 `net10.0`，日常 `dotnet test` 的行为与耗时不变。
-- 要在**真实 .NET 8 运行时**上执行全部测试与无头就绪检查，按需运行 `scripts/Invoke-Net8RuntimeValidation.ps1`（`-DotnetRoot` 指向任意含 .NET 8 运行时的独立目录；脚本结束时会恢复默认的 `net10.0` 资产）。
+- 本仓库当前未附带 `scripts/Invoke-Net8RuntimeValidation.ps1`；如需在真实 .NET 8 运行时上复核，请安装 .NET 8 运行时或用独立 `DOTNET_ROOT` 指向含 .NET 8 的目录执行测试。
 - `net8.0` 下两个 .NET 9 才有的基础库 API 的处理：
-  - `JsonStringEnumMemberNameAttribute`：`net8.0` 目标引官方 `System.Text.Json` 9.0.23 包（`net10.0` 用基础库内置版本，不引包），源码零改动。
+  - `JsonStringEnumMemberNameAttribute`：仅 `Game.Core` 在 `net8.0` 目标引官方 `System.Text.Json` 9.0.23 包（`Game.Foundation` 在双目标下均零 NuGet；`net10.0` 全员用基础库内置版本，不引包），源码零改动。
   - `OrderedDictionary<TKey, TValue>`：`src/Game.Core/Compatibility/OrderedDictionary.cs` 只在 `net8.0` 下参与编译，沿用基础库完整类型名，所有引用处零改动。其语义由 `OrderedDictionaryContractTests` 在两个运行时上分别校验：`net10` 跑基础库实现（基准），`net8` 跑补位实现；两组断言一致才算通过。
 - `ReadOnlySet<T>` 依赖已从核心移除（两处构造改为直接传递实现 `IReadOnlySet<T>` 的 `HashSet<T>`），两个目标写法一致。
 - 明确不支持：Unity（`netstandard2.1`）与更低版本宿主。
@@ -71,9 +72,9 @@ dotnet build engine-free-rpg.csproj -v q --nologo
 
 规则组 I（见 [architecture/architecture-guards.md](architecture/architecture-guards.md)）把这条约束固化成测试：
 
-- **I1** 六个核心 `.csproj` 禁止出现 `Godot.NET.Sdk`、`GodotSharp`、`Game.Godot`、`engine-free-rpg.csproj`。
+- **I1** 七个核心 `.csproj` 禁止出现 `Godot.NET.Sdk`、`GodotSharp`、`Game.Godot`、`engine-free-rpg.csproj`。
   测试：`EngineIndependenceGuardTests.CoreProjects_DoNotDeclareEngineSdkOrReferenceEngineHost`。
-- **I2** `engine-free-core.sln` 必须存在，且不含 `engine-free-rpg.csproj` / `Game.Godot` / `Godot` 字样，并包含六个核心项目。
+- **I2** `engine-free-core.sln` 必须存在，且不含 `engine-free-rpg.csproj` / `Game.Godot` / `Godot` 字样，并包含七个核心项目。
   测试：`EngineIndependenceGuardTests.EngineFreeCoreSolution_ExistsAndExcludesEngineHost`。
 - **负例** 临时构造一个同时声明引擎 SDK、引用引擎程序集与宿主工程的项目文件，断言四类标记全部被报告。
   测试：`ArchitectureGuardNegativeTests.EngineIndependenceScanner_DetectsInjectedGodotProjectFile`。
@@ -101,7 +102,7 @@ dotnet build engine-free-rpg.csproj -v q --nologo
 |---|---|---|
 | 双目标构建 | `dotnet build engine-free-core.sln` | 0 错误（仅 `CharacterTests` 原有 2 条 CS8625 警告） |
 | 默认运行时测试 | `dotnet test engine-free-core.sln` | Game.Tests 1022/1022、StoryDsl.Runtime.Tests 9/9、StoryDsl.DetectiveConsumer.Tests 2/2 |
-| 真实 .NET 8 运行时测试 | `scripts/Invoke-Net8RuntimeValidation.ps1 -DotnetRoot <含 8.0.34 的独立目录>` | 同一组测试 1022 / 9 / 2 全部通过；对照组（不提供 .NET 8 运行时）测试宿主启动失败 |
+| 真实 .NET 8 运行时测试 | 原宿主仓库外部脚本 `Invoke-Net8RuntimeValidation.ps1 -DotnetRoot <含 8.0.34 的独立目录>` | 同一组测试 1022 / 9 / 2 全部通过；对照组（不提供 .NET 8 运行时）测试宿主启动失败 |
 | 真实 .NET 8 运行时无头就绪 | 同上 | `frameworkReady=true`，32/32，0 issue，saveVersion 46 |
 | 契约对照 | `OrderedDictionaryContractTests` | `net10`（基础库实现）14/14，`net8`（补位实现）14/14 |
 | 宿主不受影响 | `dotnet build engine-free-rpg.csproj` | 0 错误；宿主解析到的是各核心项目的 `net10.0` 产物 |
