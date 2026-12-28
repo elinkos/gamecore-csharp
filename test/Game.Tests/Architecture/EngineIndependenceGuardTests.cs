@@ -45,6 +45,7 @@ public sealed class EngineIndependenceGuardTests
                  {
                      "StoryDsl.Runtime",
                      "Game.Foundation",
+                     "Game.Foundation.Hosting",
                      "Game.Core",
                      "Game.Content",
                      "Game.Application",

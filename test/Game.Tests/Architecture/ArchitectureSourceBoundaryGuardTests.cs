@@ -394,6 +394,9 @@ public sealed class ArchitectureSourceBoundaryGuardTests
             Path.Combine(ArchitectureGuardPaths.SrcRoot, "Game.Foundation"),
             foundationRules));
         violations.AddRange(SourceRuleScanner.Scan(
+            Path.Combine(ArchitectureGuardPaths.SrcRoot, "Game.Foundation.Hosting"),
+            coreRules));
+        violations.AddRange(SourceRuleScanner.Scan(
             Path.Combine(ArchitectureGuardPaths.SrcRoot, "Game.Core"),
             coreRules));
 
@@ -562,21 +565,21 @@ public sealed class ArchitectureSourceBoundaryGuardTests
         // 禁止直接 File.WriteAllText/AppendAllText/WriteAllBytes 覆写——进程中途崩溃不得留下截断的
         // 目标文件（存档/档案/在线身份与设置）。
         var persistenceRoot = Path.Combine(ArchitectureGuardPaths.InfrastructureSourceRoot, "Persistence");
-        var violations = SourceRuleScanner.Scan(
-            persistenceRoot,
-            [
-                new SourceScanRule(
-                    "H9.persistence-atomic-writer",
-                    "Local*Store must write through AtomicFileWriter, not direct File writes",
-                    @"\bFile\s*\.\s*(WriteAllText|AppendAllText|WriteAllBytes)\s*\("),
-            ]);
+        var hostingPersistenceRoot = Path.Combine(ArchitectureGuardPaths.SrcRoot, "Game.Foundation.Hosting", "Persistence");
+        var atomicRule = new SourceScanRule(
+            "H9.persistence-atomic-writer",
+            "Local*Store and Foundation.Hosting must write through AtomicFileWriter, not direct File writes",
+            @"\bFile\s*\.\s*(WriteAllText|AppendAllText|WriteAllBytes)\s*\(");
+        var violations = new List<SourceScanViolation>();
+        violations.AddRange(SourceRuleScanner.Scan(persistenceRoot, [atomicRule]));
+        violations.AddRange(SourceRuleScanner.Scan(hostingPersistenceRoot, [atomicRule]));
 
         Assert.True(
             violations.Count == 0,
             "Persistence stores must write through AtomicFileWriter (temp file + flush + atomic replace):\n" +
             string.Join("\n", violations));
 
-        var fsStorageSource = File.ReadAllText(Path.Combine(persistenceRoot, "FileSystemPersistenceStorage.cs"));
+        var fsStorageSource = File.ReadAllText(Path.Combine(hostingPersistenceRoot, "FileSystemPersistenceStorage.cs"));
         Assert.True(
             fsStorageSource.Contains("AtomicFileWriter.", StringComparison.Ordinal),
             "FileSystemPersistenceStorage.cs must route its persistence writes through AtomicFileWriter.");

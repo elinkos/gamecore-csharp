@@ -24,6 +24,7 @@ internal static class ArchitectureGuardPaths
     public static IReadOnlyList<string> NonHostAssemblyNames { get; } =
     [
         "Game.Foundation",
+        "Game.Foundation.Hosting",
         "Game.Core",
         "Game.Content",
         "Game.Application",

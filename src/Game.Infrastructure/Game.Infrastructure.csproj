@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <ItemGroup>
+    <ProjectReference Include="..\Game.Foundation.Hosting\Game.Foundation.Hosting.csproj" />
     <ProjectReference Include="..\Game.Application\Game.Application.csproj" />
     <ProjectReference Include="..\Game.Core\Game.Core.csproj" />
   </ItemGroup>

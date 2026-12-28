@@ -6,16 +6,17 @@
 
 ## 1. 分层与依赖方向
 
-核心解决方案 `engine-free-core.sln` 只包含以下七个核心项目，全部是普通 `Microsoft.NET.Sdk` 工程（多目标 `net8.0;net10.0`，见 §2.1），没有任何引擎 SDK，也不引用任何第三方 NuGet 包（唯一例外是 `Game.Core` 在 `net8.0` 目标下补齐 `System.Text.Json`）：
+核心解决方案 `engine-free-core.sln` 只包含以下八个核心项目，全部是普通 `Microsoft.NET.Sdk` 工程（多目标 `net8.0;net10.0`，见 §2.1），没有任何引擎 SDK，也不引用任何第三方 NuGet 包（唯一例外是 `Game.Core` 在 `net8.0` 目标下补齐 `System.Text.Json`）：
 
 | 层 | 项目 | 项目引用 |
 |---|---|---|
 | 基础底座 | `src/Game.Foundation` | 无（零 NuGet，类型沿用 `Game.Core.*` 命名空间以保持源码兼容） |
+| 纯宿主底座 | `src/Game.Foundation.Hosting` | Game.Foundation（零 RPG / 零 `StoryDsl.Runtime` / 零 NuGet；持久化端口与 `ModularRuntimeHost` 沿用 `Game.Infrastructure.*` 命名空间以保持源码兼容） |
 | DSL | `src/StoryDsl.Runtime` | 无 |
 | 内核 | `src/Game.Core` | Game.Foundation、StoryDsl.Runtime |
 | 内容 | `src/Game.Content` | Game.Core、StoryDsl.Runtime |
 | 应用 | `src/Game.Application` | Game.Core、StoryDsl.Runtime |
-| 基础设施 | `src/Game.Infrastructure` | Game.Application、Game.Core |
+| 基础设施 | `src/Game.Infrastructure` | Game.Foundation.Hosting、Game.Application、Game.Core |
 | 无头宿主 | `src/Game.Headless` | Game.Application、Game.Content、Game.Core、Game.Infrastructure |
 | 测试 | `test/Game.Tests`、`test/StoryDsl.Runtime.Tests`、`test/StoryDsl.DetectiveConsumer.Tests` | 上述项目 |
 
@@ -38,7 +39,7 @@ dotnet run --project src/Game.Headless --framework net10.0 -- --data data --game
 
 ### 2.1 多目标框架（`net8.0;net10.0`）
 
-七个核心项目同时编译 `net8.0` 与 `net10.0`：任何能以 net8 或 net10 为目标的 C# 引擎宿主都能直接引用核心，宿主按自身框架自动拿到对应的一份。默认流程**不需要** .NET 8——每次 `dotnet build engine-free-core.sln` 都会同时编译两个目标，`net8.0` 下的 API 回归在编译期即被拦截。
+八个核心项目同时编译 `net8.0` 与 `net10.0`：任何能以 net8 或 net10 为目标的 C# 引擎宿主都能直接引用核心，宿主按自身框架自动拿到对应的一份。默认流程**不需要** .NET 8——每次 `dotnet build engine-free-core.sln` 都会同时编译两个目标，`net8.0` 下的 API 回归在编译期即被拦截。
 
 - 测试项目保持默认 `net10.0`，日常 `dotnet test` 的行为与耗时不变。
 - 本仓库当前未附带 `scripts/Invoke-Net8RuntimeValidation.ps1`；如需在真实 .NET 8 运行时上复核，请安装 .NET 8 运行时或用独立 `DOTNET_ROOT` 指向含 .NET 8 的目录执行测试。
@@ -72,9 +73,9 @@ dotnet build engine-free-rpg.csproj -v q --nologo
 
 规则组 I（见 [architecture/architecture-guards.md](architecture/architecture-guards.md)）把这条约束固化成测试：
 
-- **I1** 七个核心 `.csproj` 禁止出现 `Godot.NET.Sdk`、`GodotSharp`、`Game.Godot`、`engine-free-rpg.csproj`。
+- **I1** 八个核心 `.csproj` 禁止出现 `Godot.NET.Sdk`、`GodotSharp`、`Game.Godot`、`engine-free-rpg.csproj`。
   测试：`EngineIndependenceGuardTests.CoreProjects_DoNotDeclareEngineSdkOrReferenceEngineHost`。
-- **I2** `engine-free-core.sln` 必须存在，且不含 `engine-free-rpg.csproj` / `Game.Godot` / `Godot` 字样，并包含七个核心项目。
+- **I2** `engine-free-core.sln` 必须存在，且不含 `engine-free-rpg.csproj` / `Game.Godot` / `Godot` 字样，并包含八个核心项目。
   测试：`EngineIndependenceGuardTests.EngineFreeCoreSolution_ExistsAndExcludesEngineHost`。
 - **负例** 临时构造一个同时声明引擎 SDK、引用引擎程序集与宿主工程的项目文件，断言四类标记全部被报告。
   测试：`ArchitectureGuardNegativeTests.EngineIndependenceScanner_DetectsInjectedGodotProjectFile`。

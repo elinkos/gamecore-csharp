@@ -27,6 +27,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "StoryDsl.DetectiveConsumer.
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Game.Foundation", "src\Game.Foundation\Game.Foundation.csproj", "{6BF03E34-D33D-408D-84D1-CFC1C75A9151}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Game.Foundation.Hosting", "src\Game.Foundation.Hosting\Game.Foundation.Hosting.csproj", "{92B8C33B-7C16-4ED9-A1CD-4F17F6127276}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -157,6 +159,18 @@ Global
 		{6BF03E34-D33D-408D-84D1-CFC1C75A9151}.Release|x64.Build.0 = Release|Any CPU
 		{6BF03E34-D33D-408D-84D1-CFC1C75A9151}.Release|x86.ActiveCfg = Release|Any CPU
 		{6BF03E34-D33D-408D-84D1-CFC1C75A9151}.Release|x86.Build.0 = Release|Any CPU
+		{92B8C33B-7C16-4ED9-A1CD-4F17F6127276}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{92B8C33B-7C16-4ED9-A1CD-4F17F6127276}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{92B8C33B-7C16-4ED9-A1CD-4F17F6127276}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{92B8C33B-7C16-4ED9-A1CD-4F17F6127276}.Debug|x64.Build.0 = Debug|Any CPU
+		{92B8C33B-7C16-4ED9-A1CD-4F17F6127276}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{92B8C33B-7C16-4ED9-A1CD-4F17F6127276}.Debug|x86.Build.0 = Debug|Any CPU
+		{92B8C33B-7C16-4ED9-A1CD-4F17F6127276}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{92B8C33B-7C16-4ED9-A1CD-4F17F6127276}.Release|Any CPU.Build.0 = Release|Any CPU
+		{92B8C33B-7C16-4ED9-A1CD-4F17F6127276}.Release|x64.ActiveCfg = Release|Any CPU
+		{92B8C33B-7C16-4ED9-A1CD-4F17F6127276}.Release|x64.Build.0 = Release|Any CPU
+		{92B8C33B-7C16-4ED9-A1CD-4F17F6127276}.Release|x86.ActiveCfg = Release|Any CPU
+		{92B8C33B-7C16-4ED9-A1CD-4F17F6127276}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -172,5 +186,6 @@ Global
 		{5771323E-F634-421A-A1AC-7CE8BCBC7E97} = {0C88DD14-F956-CE84-757C-A364CCF449FC}
 		{5C0CE554-88C2-4D97-9284-6090ACF311FD} = {0C88DD14-F956-CE84-757C-A364CCF449FC}
 		{6BF03E34-D33D-408D-84D1-CFC1C75A9151} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
+		{92B8C33B-7C16-4ED9-A1CD-4F17F6127276} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
 	EndGlobalSection
 EndGlobal
