@@ -2,7 +2,7 @@ using System.Diagnostics.CodeAnalysis;
 using Game.Core.Definitions;
 using Game.Core.Definitions.Skills;
 
-namespace Game.Core.Abstractions;
+namespace Game.Foundation.Abstractions;
 
 /// <summary>
 /// 成长/角色培养领域的内容端口（boundaries §5 目标端口之一）。

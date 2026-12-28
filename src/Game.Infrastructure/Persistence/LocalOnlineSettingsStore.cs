@@ -2,6 +2,8 @@ using System.Text.Json;
 using Game.Application;
 using Game.Core.Serialization;
 
+using Game.Foundation.Hosting.Persistence;
+
 namespace Game.Infrastructure.Persistence;
 
 public sealed class LocalOnlineSettingsStore

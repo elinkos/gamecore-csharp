@@ -1,4 +1,4 @@
-namespace Game.Infrastructure.Persistence;
+namespace Game.Foundation.Hosting.Persistence;
 
 /// <summary>
 /// 基于 <see cref="IUserDirectory"/> 与本地原子写盘/读写锁实现的 <see cref="IPersistenceStorage"/>。

@@ -1,4 +1,4 @@
-namespace Game.Core.Abstractions;
+namespace Game.Foundation.Abstractions;
 
 public interface IRandomService
 {

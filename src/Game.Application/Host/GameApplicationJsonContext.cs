@@ -3,6 +3,8 @@ using System.Text.Json.Serialization;
 using Game.Core.Serialization;
 using StoryDsl;
 
+using Game.Foundation.Serialization;
+
 namespace Game.Application;
 
 [JsonSourceGenerationOptions(

@@ -1,10 +1,11 @@
 using System.Text.Json;
-using Game.Core.Persistence;
-using Game.Core.Runtime;
-using Game.Core.Serialization;
-using Game.Infrastructure.Persistence;
+using Game.Foundation.Persistence;
+using Game.Foundation.Runtime;
+using Game.Foundation.Serialization;
+using Game.Foundation.Hosting.Persistence;
 
-namespace Game.Infrastructure.Runtime;
+
+namespace Game.Foundation.Hosting.Runtime;
 
 public enum ModularLoadFailureReason
 {

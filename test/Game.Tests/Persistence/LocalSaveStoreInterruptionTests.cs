@@ -6,6 +6,9 @@ using System.Collections.Concurrent;
 using System.Text.Json;
 using Xunit.Abstractions;
 
+using Game.Foundation.Serialization;
+using Game.Foundation.Hosting.Persistence;
+
 namespace Game.Tests.Persistence;
 
 /// <summary>

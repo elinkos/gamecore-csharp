@@ -7,6 +7,8 @@ using Game.Core.Romance;
 using Game.Core.Serialization;
 using Game.Core.Story;
 
+using Game.Foundation.Serialization;
+
 namespace Game.Tests;
 
 public sealed class RomanceStoryTests

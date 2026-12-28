@@ -6,7 +6,6 @@ public sealed record OnlineSettingsRecord(
 	string BaseUrl,
 	int TimeoutMilliseconds,
 	bool FallbackOffline,
-	string BattleReportSigningSecret,
 	bool? AutoSubmitBattleReports = null)
 {
 	public const int CurrentVersion = 1;
@@ -20,7 +19,6 @@ public sealed record OnlineSettingsRecord(
 				? Default.BaseUrl
 				: BaseUrl.Trim().TrimEnd('/'),
 			TimeoutMilliseconds = Math.Clamp(TimeoutMilliseconds, 500, 30000),
-			BattleReportSigningSecret = BattleReportSigningSecret?.Trim() ?? string.Empty,
 			AutoSubmitBattleReports = AutoSubmitBattleReports ?? Default.AutoSubmitBattleReports,
 		};
 
@@ -30,6 +28,5 @@ public sealed record OnlineSettingsRecord(
 		BaseUrl: "http://127.0.0.1:8080",
 		TimeoutMilliseconds: 3000,
 		FallbackOffline: true,
-		BattleReportSigningSecret: string.Empty,
 		AutoSubmitBattleReports: true);
 }

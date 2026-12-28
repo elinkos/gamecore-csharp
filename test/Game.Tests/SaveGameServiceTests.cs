@@ -12,6 +12,8 @@ using Game.Core.Story;
 using Game.Core.WorldBoss;
 using System.Text.Json;
 
+using Game.Foundation.Serialization;
+
 namespace Game.Tests;
 
 public sealed class SaveGameServiceTests

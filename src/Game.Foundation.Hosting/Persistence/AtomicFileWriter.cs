@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.Text;
 
-namespace Game.Infrastructure.Persistence;
+namespace Game.Foundation.Hosting.Persistence;
 
 /// <summary>
 /// 尽力而为的原子文件写入：先写同目录临时文件并 flush 到磁盘，再原子替换目标文件。

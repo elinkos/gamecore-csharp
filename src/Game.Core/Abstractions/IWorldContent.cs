@@ -1,7 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using Game.Core.Definitions;
 
-namespace Game.Core.Abstractions;
+namespace Game.Foundation.Abstractions;
 
 public interface IWorldContent
 {

@@ -3,7 +3,7 @@ using System.Text;
 using System.Text.Json;
 using Game.Application;
 using Game.Content.Loading;
-using Game.Core.Abstractions;
+using Game.Foundation.Abstractions;
 using Game.Core.Definitions;
 using Game.Core.Model;
 using Game.Core.Persistence;

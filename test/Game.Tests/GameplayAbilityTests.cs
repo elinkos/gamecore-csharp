@@ -1,6 +1,6 @@
-using Game.Core.Abilities;
-using Game.Core.Runtime;
-using Game.Core.StatusEffects;
+using Game.Foundation.Abilities;
+using Game.Foundation.Runtime;
+using Game.Foundation.StatusEffects;
 using Xunit;
 
 namespace Game.Tests;
@@ -528,7 +528,7 @@ public sealed class GameplayAbilityTests
                 ])));
 
         // 5. uint 序列号回绕（RFC 1982 序号算术）
-        var buffer = new Game.Core.Networking.InputPredictionBuffer<int>(8);
+        var buffer = new Game.Foundation.Networking.InputPredictionBuffer<int>(8);
         var lastBeforeWrap = 0u;
         // 模拟通过 Enqueue 递增前，直接测试常规 + 越界顺序（此处只验证普通 ack 与快照）
         lastBeforeWrap = buffer.Enqueue(0.1, 1).Sequence;
@@ -537,8 +537,8 @@ public sealed class GameplayAbilityTests
         Assert.Equal(0, buffer.Count);
 
         // 6. FixedStepScheduler 极小步长 & 溢出不产 NaN
-        var sched = new Game.Core.Simulation.FixedStepScheduler(
-            new Game.Core.Simulation.FixedStepOptions(StepDurationSeconds: 1e-13, MaxSubStepsPerFrame: 4));
+        var sched = new Game.Foundation.Simulation.FixedStepScheduler(
+            new Game.Foundation.Simulation.FixedStepOptions(StepDurationSeconds: 1e-13, MaxSubStepsPerFrame: 4));
         var zeroRes = sched.Advance(0.0);
         Assert.Equal(0, zeroRes.ExecutedTicks);
         sched.SetTimeScale(double.MaxValue);
@@ -548,11 +548,11 @@ public sealed class GameplayAbilityTests
 
         // 7. UtilityAiSelector 非法权重拒绝与 O(N) DecideBest
         Assert.Throws<ArgumentOutOfRangeException>(() =>
-            Game.Core.Ai.UtilityAiSelector.DecideBest([
-                new Game.Core.Ai.UtilityActionCandidate(
+            Game.Foundation.Ai.UtilityAiSelector.DecideBest([
+                new Game.Foundation.Ai.UtilityActionCandidate(
                     "bad",
                     1.0,
-                    [new Game.Core.Ai.UtilityConsideration("w", () => 0.5, Weight: double.NaN)]),
+                    [new Game.Foundation.Ai.UtilityConsideration("w", () => 0.5, Weight: double.NaN)]),
             ]));
     }
 
@@ -573,12 +573,12 @@ public sealed class GameplayAbilityTests
         Assert.Equal("{\"tier\":3}", raw);
 
         // 2. EntitySnapshotInterpolator 环形缓冲顺序淘汰、乱序插入与角度外推
-        var interp = new Game.Core.Networking.EntitySnapshotInterpolator(maxSnapshotsPerEntity: 3, maxExtrapolationSeconds: 1.0);
-        interp.Ingest(new Game.Core.Networking.RemoteEntitySnapshot(7, 1.0, new Game.Core.Networking.NetVec3(0, 0, 0), 0.0f));
-        interp.Ingest(new Game.Core.Networking.RemoteEntitySnapshot(7, 3.0, new Game.Core.Networking.NetVec3(4, 0, 0), 0.4f));
-        interp.Ingest(new Game.Core.Networking.RemoteEntitySnapshot(7, 2.0, new Game.Core.Networking.NetVec3(2, 0, 0), 0.2f)); // 乱序
-        interp.Ingest(new Game.Core.Networking.RemoteEntitySnapshot(7, 4.0, new Game.Core.Networking.NetVec3(6, 0, 0), 0.6f)); // 淘汰 t=1.0
-        interp.Ingest(new Game.Core.Networking.RemoteEntitySnapshot(7, 0.5, new Game.Core.Networking.NetVec3(-1, 0, 0), -0.1f)); // 过旧丢弃
+        var interp = new Game.Foundation.Networking.EntitySnapshotInterpolator(maxSnapshotsPerEntity: 3, maxExtrapolationSeconds: 1.0);
+        interp.Ingest(new Game.Foundation.Networking.RemoteEntitySnapshot(7, 1.0, new Game.Foundation.Networking.NetVec3(0, 0, 0), 0.0f));
+        interp.Ingest(new Game.Foundation.Networking.RemoteEntitySnapshot(7, 3.0, new Game.Foundation.Networking.NetVec3(4, 0, 0), 0.4f));
+        interp.Ingest(new Game.Foundation.Networking.RemoteEntitySnapshot(7, 2.0, new Game.Foundation.Networking.NetVec3(2, 0, 0), 0.2f)); // 乱序
+        interp.Ingest(new Game.Foundation.Networking.RemoteEntitySnapshot(7, 4.0, new Game.Foundation.Networking.NetVec3(6, 0, 0), 0.6f)); // 淘汰 t=1.0
+        interp.Ingest(new Game.Foundation.Networking.RemoteEntitySnapshot(7, 0.5, new Game.Foundation.Networking.NetVec3(-1, 0, 0), -0.1f)); // 过旧丢弃
 
         Assert.True(interp.TrySample(7, 4.5, out var ext));
         Assert.True(ext.Extrapolated);
@@ -586,19 +586,19 @@ public sealed class GameplayAbilityTests
         Assert.Equal(0.7f, ext.YawRadians, precision: 4);
 
         // 3. ChannelHandler 缓存分发与退订
-        var (client, server) = Game.Core.Networking.LoopbackNetworkTransport.CreatePair();
+        var (client, server) = Game.Foundation.Networking.LoopbackNetworkTransport.CreatePair();
         using var netRt = new ModularRuntimeBuilder("net-cache")
-            .AddCapability(new Game.Core.Networking.NetworkSyncCapability(client))
+            .AddCapability(new Game.Foundation.Networking.NetworkSyncCapability(client))
             .Build();
-        var net = netRt.GetService<Game.Core.Networking.NetworkSyncCapability>();
+        var net = netRt.GetService<Game.Foundation.Networking.NetworkSyncCapability>();
         var hits = 0;
         var sub = net.RegisterChannelHandler(2, _ => hits++);
         net.Connect("local");
-        server.Send(2, Game.Core.Networking.NetworkDeliveryMode.ReliableOrdered, new byte[] { 1 });
+        server.Send(2, Game.Foundation.Networking.NetworkDeliveryMode.ReliableOrdered, new byte[] { 1 });
         net.PumpInbound(0.1);
         Assert.Equal(1, hits);
         sub.Dispose();
-        server.Send(2, Game.Core.Networking.NetworkDeliveryMode.ReliableOrdered, new byte[] { 2 });
+        server.Send(2, Game.Foundation.Networking.NetworkDeliveryMode.ReliableOrdered, new byte[] { 2 });
         net.PumpInbound(0.1);
         Assert.Equal(1, hits);
     }
@@ -617,7 +617,7 @@ public sealed class GameplayAbilityTests
         {
             var ex = Assert.Throws<ModularSaveMigrationException>(() =>
                 rt.RestoreFromJson("""{"format":"modular-game.v1","version":1,"gameId":"ext-null","savedAtUtc":"2026-12-15T00:00:00Z","sections":{"core.extensions":null}}"""));
-            Assert.Equal(Game.Core.Persistence.SaveDiagnosticCodes.FormatInvalid, ex.DiagnosticCode);
+            Assert.Equal(Game.Foundation.Persistence.SaveDiagnosticCodes.FormatInvalid, ex.DiagnosticCode);
         }
 
         // 3. capability.Restore 抛错时，Context.Extensions 必须回滚为原值
@@ -633,7 +633,7 @@ public sealed class GameplayAbilityTests
         }
 
         // 4. LocalizationCatalog 查询自动 Trim key
-        var loc = new Game.Core.Localization.LocalizationCatalog(
+        var loc = new Game.Foundation.Localization.LocalizationCatalog(
             "zh",
             new Dictionary<string, IReadOnlyDictionary<string, string>>
             {
@@ -643,11 +643,11 @@ public sealed class GameplayAbilityTests
         Assert.Equal("你好", loc.Format(" greet "));
 
         // 5. StatusEffect Replace 回调内再次 Apply 不会复用旧 elapsed 继续触发周期
-        var status = new Game.Core.StatusEffects.StatusEffectContainer([
-            new Game.Core.StatusEffects.StatusEffectDefinition(
+        var status = new Game.Foundation.StatusEffects.StatusEffectContainer([
+            new Game.Foundation.StatusEffects.StatusEffectDefinition(
                 "burn",
                 ["debuff.burn"],
-                Game.Core.StatusEffects.StatusEffectStackPolicy.Replace,
+                Game.Foundation.StatusEffects.StatusEffectStackPolicy.Replace,
                 MaxStacks: 1,
                 PeriodTicks: 2,
                 PeriodicAttributeId: "hp",
@@ -676,7 +676,7 @@ public sealed class GameplayAbilityTests
                 _ => periodicEventsAfterDispose++);
             Assert.Equal(100, gasCap.System.GetAttributeCurrent("hp"));
         }
-        gasCap.System.HandlePeriodicTrigger(new Game.Core.StatusEffects.StatusEffectPeriodicTrigger("burn", "hp", -10, 1));
+        gasCap.System.HandlePeriodicTrigger(new Game.Foundation.StatusEffects.StatusEffectPeriodicTrigger("burn", "hp", -10, 1));
         Assert.Equal(0, periodicEventsAfterDispose);
         Assert.Throws<InvalidOperationException>(() =>
             gasCap.System.Restore(new AbilitySystemSnapshot(
@@ -687,8 +687,8 @@ public sealed class GameplayAbilityTests
                 ActiveAbilities: [new ActiveAbilityRecord("x", 1, AbilityPhase.Active, RemainingPhaseTicks: -1, ElapsedTicks: 0)])));
 
         // 7. PersistencePath 拒绝 "CON .txt" 与非法文件名字符；ModularRuntimeHost.SaveNamed 隔离且拒绝路径分隔符
-        var storage = new Game.Infrastructure.Persistence.InMemoryPersistenceStorage();
-        var host = new Game.Infrastructure.Runtime.ModularRuntimeHost(
+        var storage = new Game.Foundation.Hosting.Persistence.InMemoryPersistenceStorage();
+        var host = new Game.Foundation.Hosting.Runtime.ModularRuntimeHost(
             storage,
             () => new ModularRuntimeBuilder("named-test").Build());
         host.StartNew();
@@ -699,6 +699,38 @@ public sealed class GameplayAbilityTests
         Assert.Contains("/named/", namedPath.Replace('\\', '/'), StringComparison.Ordinal);
         Assert.False(host.HasSlot(1));
         Assert.True(host.HasNamed("slot-1"));
+
+        // 8. GAS 消耗严格校验 Base（增益不制造免费白嫖），且 MinValue 优先于 debuff 后低于 Min 的 Max
+        var fxCost = new Game.Foundation.StatusEffects.StatusEffectContainer([
+            new Game.Foundation.StatusEffects.StatusEffectDefinition(
+                "mp_buff",
+                ["buff.mp"],
+                Game.Foundation.StatusEffects.StatusEffectStackPolicy.Refresh,
+                MaxStacks: 1,
+                Modifiers: [new Game.Foundation.StatusEffects.StatModifierSpec("mp", Game.Foundation.StatusEffects.StatModifierOperation.Flat, 50)]),
+            new Game.Foundation.StatusEffects.StatusEffectDefinition(
+                "cap_crush",
+                ["debuff.cap"],
+                Game.Foundation.StatusEffects.StatusEffectStackPolicy.Refresh,
+                MaxStacks: 1,
+                Modifiers: [new Game.Foundation.StatusEffects.StatModifierSpec("max_hp", Game.Foundation.StatusEffects.StatModifierOperation.Flat, -200)]),
+        ]);
+        var gasCost = new GameplayAbilitySystem(
+            [new GameplayAbilityDefinition("bolt", Costs: [new AbilityCostSpec("mp", 20)])],
+            [
+                new AbilityAttributeSpec("mp", BaseValue: 0, MinValue: 0, MaxValue: 100),
+                new AbilityAttributeSpec("max_hp", BaseValue: 100, MinValue: 0, MaxValue: 100),
+                new AbilityAttributeSpec("hp", BaseValue: 50, MinValue: 10, MaxValue: 100, MaxAttributeId: "max_hp"),
+            ],
+            fxCost);
+        fxCost.Apply("mp_buff", 5);
+        fxCost.Apply("cap_crush", 5);
+        Assert.Equal(50, gasCost.GetAttributeCurrent("mp"));
+        Assert.Equal(0, gasCost.GetAttributeBase("mp"));
+        var costCheck = gasCost.TryActivate("bolt");
+        Assert.False(costCheck.Success);
+        Assert.Equal(AbilityActivationRejectionReason.InsufficientCost, costCheck.Reason);
+        Assert.Equal(10, gasCost.GetAttributeCurrent("hp"));
     }
 
     private sealed class ReservedIdTestCapability(string id) : IGameCapability

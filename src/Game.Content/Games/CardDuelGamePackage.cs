@@ -1,4 +1,4 @@
-using Game.Core.Abstractions;
+using Game.Foundation.Abstractions;
 using Game.Core.Duel;
 using Game.Core.Persistence;
 using Game.Content.Loading;

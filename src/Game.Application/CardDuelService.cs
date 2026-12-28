@@ -1,6 +1,6 @@
-using Game.Core.Abstractions;
+using Game.Foundation.Abstractions;
 using Game.Core.Duel;
-using Game.Core.Engine;
+using Game.Foundation.Engine;
 
 namespace Game.Application;
 

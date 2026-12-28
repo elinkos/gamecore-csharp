@@ -1,6 +1,6 @@
 using Game.Application.Formatters;
 using Game.Core.Affix;
-using Game.Core.Abstractions;
+using Game.Foundation.Abstractions;
 using Game.Core.Model;
 using Game.Core.Story;
 

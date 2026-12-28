@@ -7,6 +7,9 @@ using Game.Core.Persistence;
 using Game.Core.Serialization;
 using Game.Core.Story;
 
+using Game.Foundation.Persistence;
+using Game.Foundation.Serialization;
+
 namespace Game.Tests;
 
 public sealed class GameCoreRuntimeTests

@@ -17,6 +17,8 @@ using Game.Core.Venue;
 using Game.Core.WorldBoss;
 using Xunit;
 
+using Game.Foundation.Serialization;
+
 namespace Game.Tests;
 
 /// <summary>

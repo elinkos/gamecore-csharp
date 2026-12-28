@@ -5,6 +5,8 @@ using Game.Core.Model;
 using Game.Core.Persistence;
 using Game.Core.Serialization;
 
+using Game.Foundation.Serialization;
+
 namespace Game.Tests;
 
 public sealed class GameProfileTests

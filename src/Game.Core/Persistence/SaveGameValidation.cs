@@ -7,6 +7,8 @@ using Game.Core.Romance;
 using Game.Core.Roster;
 using Game.Core.Storage;
 
+using Game.Foundation.Persistence;
+
 namespace Game.Core.Persistence;
 
 /// <summary>

@@ -9,6 +9,9 @@ using Game.Core.Serialization;
 using Game.Infrastructure.Persistence;
 using Xunit;
 
+using Game.Foundation.Serialization;
+using Game.Foundation.Hosting.Persistence;
+
 namespace Game.Tests.Persistence;
 
 /// <summary>

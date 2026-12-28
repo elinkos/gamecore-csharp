@@ -4,6 +4,8 @@ using Game.Core.Persistence;
 using Game.Infrastructure.Persistence;
 using Xunit.Abstractions;
 
+using Game.Foundation.Hosting.Persistence;
+
 namespace Game.Tests.Persistence;
 
 /// <summary>

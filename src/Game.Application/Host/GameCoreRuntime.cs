@@ -1,6 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
-using Game.Core.Abstractions;
+using Game.Foundation.Abstractions;
 using Game.Core.Duel;
 using Game.Core.Model;
 using Game.Core.Model.Character;

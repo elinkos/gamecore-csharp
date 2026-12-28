@@ -1,4 +1,4 @@
-namespace Game.Infrastructure.Persistence;
+namespace Game.Foundation.Hosting.Persistence;
 
 /// <summary>
 /// 用户目录端口：把相对于"用户数据目录"的逻辑路径（'/' 分隔，如 "saves/save-slot-1.json"）

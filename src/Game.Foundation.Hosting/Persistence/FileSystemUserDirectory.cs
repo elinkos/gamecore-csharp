@@ -1,6 +1,6 @@
 using System.Linq;
 
-namespace Game.Infrastructure.Persistence;
+namespace Game.Foundation.Hosting.Persistence;
 
 /// <summary>
 /// 基于文件系统的默认 <see cref="IUserDirectory"/>：以固定根目录为"用户数据目录"，

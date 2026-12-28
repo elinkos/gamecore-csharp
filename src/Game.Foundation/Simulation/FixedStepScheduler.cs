@@ -1,7 +1,8 @@
-using Game.Core.Model;
-using Game.Core.Serialization;
+using Game.Foundation.Model;
+using Game.Foundation.Serialization;
 
-namespace Game.Core.Simulation;
+
+namespace Game.Foundation.Simulation;
 
 public sealed record FixedStepOptions(
     double StepDurationSeconds = 1.0 / 60.0,

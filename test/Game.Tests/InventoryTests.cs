@@ -7,6 +7,8 @@ using Game.Core.Persistence;
 using Game.Core.Serialization;
 using System.Text.Json;
 
+using Game.Foundation.Serialization;
+
 namespace Game.Tests;
 
 public sealed class InventoryTests

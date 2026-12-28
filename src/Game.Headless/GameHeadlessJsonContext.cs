@@ -5,6 +5,8 @@ using System.Text.Unicode;
 using Game.Core.Model;
 using Game.Core.Serialization;
 
+using Game.Foundation.Serialization;
+
 namespace Game.Headless;
 
 [JsonSourceGenerationOptions(

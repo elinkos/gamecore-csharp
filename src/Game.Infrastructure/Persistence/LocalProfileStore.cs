@@ -4,6 +4,8 @@ using Game.Core.Model;
 using Game.Core.Persistence;
 using Game.Core.Serialization;
 
+using Game.Foundation.Hosting.Persistence;
+
 namespace Game.Infrastructure.Persistence;
 
 public sealed class LocalProfileStore

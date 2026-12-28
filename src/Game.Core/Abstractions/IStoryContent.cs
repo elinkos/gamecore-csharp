@@ -2,7 +2,7 @@ using System.Diagnostics.CodeAnalysis;
 using Game.Core.Definitions;
 using Game.Core.Story;
 
-namespace Game.Core.Abstractions;
+namespace Game.Foundation.Abstractions;
 
 public interface IStoryContent
 {

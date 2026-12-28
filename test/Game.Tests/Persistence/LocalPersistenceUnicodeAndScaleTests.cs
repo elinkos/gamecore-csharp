@@ -5,6 +5,9 @@ using Game.Core.Persistence;
 using Game.Core.Serialization;
 using Game.Infrastructure.Persistence;
 
+using Game.Foundation.Serialization;
+using Game.Foundation.Hosting.Persistence;
+
 namespace Game.Tests.Persistence;
 
 /// <summary>I 组：Unicode 与规模（P1/P2）——特殊字符队长名往返、特殊字符根目录、性能冒烟。</summary>
@@ -52,7 +55,7 @@ public sealed class LocalPersistenceUnicodeAndScaleTests : IDisposable
         new LocalProfileStore(directory, () => profile, NullDiagnosticLogger.Instance).SaveCurrentProfile();
         var settings = new UserSettingsRecord(UserSettingsRecord.CurrentVersion, false, false, true, true, 3, false, false);
         new LocalUserSettingsStore(directory, NullDiagnosticLogger.Instance).Save(settings);
-        var onlineSettings = new OnlineSettingsRecord(OnlineSettingsRecord.CurrentVersion, true, "https://api.example.com/x/", 1_000, false, "  k  ", null);
+        var onlineSettings = new OnlineSettingsRecord(OnlineSettingsRecord.CurrentVersion, true, "https://api.example.com/x/", 1_000, false, null);
         new LocalOnlineSettingsStore(directory).Save(onlineSettings);
         var identity = new LocalOnlineIdentityStore(directory).LoadOrCreate(new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero));
 

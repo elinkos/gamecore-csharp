@@ -19,6 +19,8 @@ using Game.Core.Venue;
 using Game.Core.WorldBoss;
 using Game.Core.Online;
 
+using Game.Foundation.Model;
+
 namespace Game.Core.Model;
 
 public sealed class GameState

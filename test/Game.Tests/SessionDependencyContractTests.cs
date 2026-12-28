@@ -1,6 +1,6 @@
 using Game.Application;
 using Game.Application.Composition;
-using Game.Core.Abstractions;
+using Game.Foundation.Abstractions;
 using Game.Core.Definitions;
 using Game.Core.Model;
 using Game.Core.Story;
@@ -278,7 +278,7 @@ public sealed class SessionDependencyContractTests
         var service = new LifeOriginService(
             context,
             grantStatPoints: (characterId, points) => granted.Add((characterId, points)),
-            random: new Game.Core.Engine.DeterministicRandomService(5));
+            random: new Game.Foundation.Engine.DeterministicRandomService(5));
 
         var result = service.SelectTalent("hero", talent.Id);
 

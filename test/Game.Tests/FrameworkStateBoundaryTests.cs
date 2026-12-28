@@ -2,6 +2,8 @@ using Game.Application;
 using Game.Core.Model;
 using Game.Core.Persistence;
 
+using Game.Foundation.Persistence;
+
 namespace Game.Tests;
 
 public sealed class FrameworkStateBoundaryTests

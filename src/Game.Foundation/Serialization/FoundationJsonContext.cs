@@ -1,13 +1,14 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using Game.Core.Abilities;
-using Game.Core.Localization;
-using Game.Core.Persistence;
-using Game.Core.Runtime;
-using Game.Core.Simulation;
-using Game.Core.StatusEffects;
+using Game.Foundation.Abilities;
+using Game.Foundation.Localization;
+using Game.Foundation.Persistence;
+using Game.Foundation.Runtime;
+using Game.Foundation.Simulation;
+using Game.Foundation.StatusEffects;
 
-namespace Game.Core.Serialization;
+
+namespace Game.Foundation.Serialization;
 
 [JsonSourceGenerationOptions(
     PropertyNameCaseInsensitive = true,

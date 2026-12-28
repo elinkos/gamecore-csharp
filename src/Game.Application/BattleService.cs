@@ -1,11 +1,11 @@
-using Game.Core.Abstractions;
+using Game.Foundation.Abstractions;
 using Game.Core.Battle;
 using Game.Core.Definitions;
 using Game.Core.Definitions.Skills;
 using Game.Core.Model;
 using Game.Core.Model.Character;
 using Game.Core.Model.Skills;
-using Game.Core.Engine;
+using Game.Foundation.Engine;
 
 namespace Game.Application;
 

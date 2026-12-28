@@ -2,7 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using Game.Content.Games;
-using Game.Core.Abstractions;
+using Game.Foundation.Abstractions;
 using Game.Core.Activity;
 using Game.Core.Artifact;
 using Game.Core.Crafting;
@@ -22,6 +22,8 @@ using Game.Core.Serialization;
 using Game.Core.Story;
 using Game.Core.WorldBoss;
 using Game.Core.Worldview;
+
+using Game.Foundation.Serialization;
 
 namespace Game.Content.Loading;
 

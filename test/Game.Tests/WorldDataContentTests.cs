@@ -1,6 +1,6 @@
 using Game.Application;
 using Game.Content.Loading;
-using Game.Core.Abstractions;
+using Game.Foundation.Abstractions;
 using Game.Core.Battle;
 using Game.Core.Cultivation;
 using Game.Core.Definitions;

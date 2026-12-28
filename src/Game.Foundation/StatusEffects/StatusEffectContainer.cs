@@ -1,7 +1,9 @@
-using Game.Core.Model;
-using Game.Core.Serialization;
+using Game.Foundation.Model;
+using Game.Foundation.Serialization;
 
-namespace Game.Core.StatusEffects;
+using Game.Foundation;
+
+namespace Game.Foundation.StatusEffects;
 
 public enum StatusEffectStackPolicy
 {

@@ -1,5 +1,7 @@
 using Xunit;
 
+using Game.Foundation.Hosting.Persistence;
+
 namespace Game.Tests.Architecture;
 
 /// <summary>

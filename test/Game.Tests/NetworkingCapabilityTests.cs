@@ -1,10 +1,10 @@
 using System.Buffers.Binary;
-using Game.Core.Abstractions;
-using Game.Core.Engine;
-using Game.Core.Networking;
-using Game.Core.Runtime;
-using Game.Core.Simulation;
-using Game.Core.StatusEffects;
+using Game.Foundation.Abstractions;
+using Game.Foundation.Engine;
+using Game.Foundation.Networking;
+using Game.Foundation.Runtime;
+using Game.Foundation.Simulation;
+using Game.Foundation.StatusEffects;
 using Xunit;
 
 namespace Game.Tests;

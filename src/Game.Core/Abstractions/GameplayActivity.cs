@@ -1,4 +1,4 @@
-namespace Game.Core.Abstractions;
+namespace Game.Foundation.Abstractions;
 
 /// <summary>
 /// 玩法活动生命周期相位。与具体玩法规则无关：战斗、经营、卡牌各自拥有自己的

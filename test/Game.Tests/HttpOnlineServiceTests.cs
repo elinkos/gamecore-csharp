@@ -809,7 +809,7 @@ public sealed class HttpOnlineServiceTests
             Task.FromResult(responder(request));
     }
 
-    private sealed class FixedTestClock(DateTimeOffset utcNow) : Game.Core.Abstractions.IClock
+    private sealed class FixedTestClock(DateTimeOffset utcNow) : Game.Foundation.Abstractions.IClock
     {
         public DateTimeOffset UtcNow => utcNow;
     }

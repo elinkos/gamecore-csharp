@@ -4,6 +4,9 @@ using Game.Core.Persistence;
 using Game.Core.Serialization;
 using Game.Infrastructure.Persistence;
 
+using Game.Foundation.Serialization;
+using Game.Foundation.Hosting.Persistence;
+
 namespace Game.Tests.Persistence;
 
 /// <summary>D 组：<see cref="LocalProfileStore"/>（P1）——往返、缺失、版本边界、损坏、自定义路径、空路径回落、空工厂。</summary>

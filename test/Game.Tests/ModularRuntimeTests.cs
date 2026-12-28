@@ -1,14 +1,17 @@
 using System.Text.Json.Serialization;
-using Game.Core.Abstractions;
-using Game.Core.Localization;
+using Game.Foundation.Abstractions;
+using Game.Foundation.Localization;
 using Game.Core.Persistence;
-using Game.Core.Runtime;
+using Game.Foundation.Runtime;
 using Game.Core.Serialization;
-using Game.Core.Simulation;
-using Game.Core.StatusEffects;
+using Game.Foundation.Simulation;
+using Game.Foundation.StatusEffects;
 using Game.Infrastructure.Persistence;
-using Game.Infrastructure.Runtime;
+using Game.Foundation.Hosting.Runtime;
 using Xunit;
+
+using Game.Foundation.Serialization;
+using Game.Foundation.Hosting.Persistence;
 
 namespace Game.Tests;
 
@@ -160,8 +163,8 @@ public sealed class ModularRuntimeTests
 
         var ai = runtime.GetService<UtilityAiCapability>();
         var bestAction = ai.DecideBest([
-            new Game.Core.Ai.UtilityActionCandidate("repair", 0.4, [new Game.Core.Ai.UtilityConsideration("hull", () => 0.8)]),
-            new Game.Core.Ai.UtilityActionCandidate("overdrive", 0.9, [new Game.Core.Ai.UtilityConsideration("energy", () => 0.95)]),
+            new Game.Foundation.Ai.UtilityActionCandidate("repair", 0.4, [new Game.Foundation.Ai.UtilityConsideration("hull", () => 0.8)]),
+            new Game.Foundation.Ai.UtilityActionCandidate("overdrive", 0.9, [new Game.Foundation.Ai.UtilityConsideration("energy", () => 0.95)]),
         ]);
         Assert.Equal("overdrive", bestAction?.ActionId);
 

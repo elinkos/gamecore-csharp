@@ -3,15 +3,17 @@ using Game.Application;
 using Game.Core.Serialization;
 using Game.Infrastructure.Persistence;
 
+using Game.Foundation.Serialization;
+using Game.Foundation.Hosting.Persistence;
+
 namespace Game.Tests.Persistence;
 
 /// <summary>
 /// F 组：<see cref="LocalOnlineSettingsStore"/> 与 <see cref="OnlineSettingsRecord.Normalize"/>（P0，联网配置）。
-/// 超时七点边界、BaseUrl 归一化、secret 归一化、AutoSubmit 默认、往返、缺失/版本/损坏、日志脱敏。
+/// 超时七点边界、BaseUrl 归一化、AutoSubmit 默认、往返、缺失/版本/损坏、日志脱敏（签名密钥不再明文落盘）。
 /// </summary>
 public sealed class LocalOnlineSettingsStoreTests : IDisposable
 {
-    private const string Secret = "s3cr3t-signing-key-DO-NOT-LOG";
     private const string QueryToken = "query-token-DO-NOT-LOG";
     private const string DefaultBaseUrl = "http://127.0.0.1:8080";
 
@@ -20,7 +22,6 @@ public sealed class LocalOnlineSettingsStoreTests : IDisposable
     private static OnlineSettingsRecord Record(
         int timeoutMilliseconds = 3000,
         string baseUrl = "http://127.0.0.1:8080",
-        string? secret = "",
         bool? autoSubmit = null) =>
         new(
             OnlineSettingsRecord.CurrentVersion,
@@ -28,7 +29,6 @@ public sealed class LocalOnlineSettingsStoreTests : IDisposable
             BaseUrl: baseUrl,
             TimeoutMilliseconds: timeoutMilliseconds,
             FallbackOffline: false,
-            BattleReportSigningSecret: secret ?? "",
             AutoSubmitBattleReports: autoSubmit);
 
     private LocalOnlineSettingsStore CreateStore(IDiagnosticLogger? logger = null, string? logicalPath = null) =>
@@ -69,19 +69,11 @@ public sealed class LocalOnlineSettingsStoreTests : IDisposable
         Assert.Equal(DefaultBaseUrl, OnlineSettingsRecord.Default.BaseUrl);
     }
 
-    [Theory]
-    [InlineData("  abc123  ", "abc123")]
-    [InlineData("\tabc123\r\n", "abc123")]
-    [InlineData("abc123", "abc123")]
-    [InlineData("", "")]
-    [InlineData("   ", "")]
-    [InlineData(null, "")]
-    public void F3_Secret_IsTrimmed_NullBecomesEmpty(string? input, string expected)
+    [Fact]
+    public void F3_OnlineSettingsRecord_DoesNotPersistSigningSecret()
     {
-        var normalized = Record(secret: input).Normalize();
-
-        Assert.Equal(expected, normalized.BattleReportSigningSecret);
-        Assert.NotNull(normalized.BattleReportSigningSecret);
+        var props = typeof(OnlineSettingsRecord).GetProperties().Select(static p => p.Name).ToArray();
+        Assert.DoesNotContain("BattleReportSigningSecret", props);
     }
 
     [Theory]
@@ -96,7 +88,7 @@ public sealed class LocalOnlineSettingsStoreTests : IDisposable
         Assert.Equal(expected, normalized.IsAutoSubmitBattleReportsEnabled);
         Assert.Equal(expected, normalized.AutoSubmitBattleReports);
 
-        store.Save(Record(secret: "k", autoSubmit: input));
+        store.Save(Record(autoSubmit: input));
         Assert.True(store.TryLoad(out var loaded));
         Assert.Equal(expected, loaded!.IsAutoSubmitBattleReportsEnabled);
         Assert.Equal(expected, loaded.AutoSubmitBattleReports);
@@ -111,7 +103,6 @@ public sealed class LocalOnlineSettingsStoreTests : IDisposable
         var dirty = Record(
             timeoutMilliseconds: 10_000_000,
             baseUrl: "  https://api.example.com/api///  ",
-            secret: "  top-secret  ",
             autoSubmit: false);
 
         var path = store.Save(dirty);
@@ -122,7 +113,6 @@ public sealed class LocalOnlineSettingsStoreTests : IDisposable
         Assert.Equal(OnlineSettingsRecord.CurrentVersion, loaded.Version);
         Assert.Equal(30_000, loaded.TimeoutMilliseconds);
         Assert.Equal("https://api.example.com/api", loaded.BaseUrl);
-        Assert.Equal("top-secret", loaded.BattleReportSigningSecret);
         Assert.False(loaded.IsAutoSubmitBattleReportsEnabled);
         Assert.True(loaded.Enabled);
         Assert.False(loaded.FallbackOffline);
@@ -153,7 +143,6 @@ public sealed class LocalOnlineSettingsStoreTests : IDisposable
         Assert.Null(settings);
         Assert.Equal(OnlineSettingsRecord.Default, store.LoadOrDefault());
         Assert.Equal(OnlineSettingsRecord.CurrentVersion, store.LoadOrDefault().Version);
-        Assert.Equal(string.Empty, store.LoadOrDefault().BattleReportSigningSecret);
     }
 
     [Theory]
@@ -190,30 +179,28 @@ public sealed class LocalOnlineSettingsStoreTests : IDisposable
     }
 
     [Fact]
-    public void F9_LogsNeverContainSecretOrBaseUrlQuery()
+    public void F9_LogsNeverContainBaseUrlQueryOrRawSecrets()
     {
         var logger = new CapturingLogger();
         var store = CreateStore(logger);
         var settings = Record(
             baseUrl: $"https://api.example.com/v1?api_key={QueryToken}&mode=live#frag",
-            secret: Secret,
             autoSubmit: false);
         store.Save(settings);
 
         // 成功读取 + 损坏读取 + 版本不匹配读取三条日志路径全部走一遍。
         Assert.True(store.TryLoad(out _));
-        WriteRaw("{\"BattleReportSigningSecret\":\"" + Secret + "\", broken");
+        WriteRaw("{\"secret\":\"s3cr3t-DO-NOT-LOG\", broken");
         Assert.False(store.TryLoad(out _));
         WriteRaw(JsonSerializer.Serialize(settings with { Version = 99 }, GameJson.Default));
         Assert.False(store.TryLoad(out _));
 
         var messages = logger.Messages;
         Assert.True(messages.Count >= 4, $"expected logs from save/load paths but got {messages.Count}.");
-        Assert.DoesNotContain(messages, static message => message.Contains(Secret, StringComparison.Ordinal));
+        Assert.DoesNotContain(messages, static message => message.Contains("s3cr3t-DO-NOT-LOG", StringComparison.Ordinal));
         Assert.DoesNotContain(messages, static message => message.Contains(QueryToken, StringComparison.Ordinal));
         Assert.DoesNotContain(messages, static message => message.Contains("api_key=", StringComparison.Ordinal));
         Assert.DoesNotContain(messages, static message => message.Contains("mode=live", StringComparison.Ordinal));
-        Assert.DoesNotContain(messages, static message => message.Contains("BattleReportSigningSecret", StringComparison.Ordinal));
     }
 
     [Fact]

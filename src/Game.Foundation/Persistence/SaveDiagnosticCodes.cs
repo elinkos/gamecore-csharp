@@ -1,4 +1,4 @@
-namespace Game.Core.Persistence;
+namespace Game.Foundation.Persistence;
 
 public static class SaveDiagnosticCodes
 {

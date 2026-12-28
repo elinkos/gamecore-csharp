@@ -1,9 +1,9 @@
 using Game.Application;
 using Game.Content.Games;
 using Game.Content.Loading;
-using Game.Core.Abstractions;
+using Game.Foundation.Abstractions;
 using Game.Core.Duel;
-using Game.Core.Engine;
+using Game.Foundation.Engine;
 using Game.Core.Model;
 using Game.Core.Persistence;
 

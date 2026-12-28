@@ -1,7 +1,8 @@
-using Game.Core.Model;
-using Game.Core.Serialization;
+using Game.Foundation.Model;
+using Game.Foundation.Serialization;
 
-namespace Game.Core.Localization;
+
+namespace Game.Foundation.Localization;
 
 public sealed record LocalizationSnapshot(string ActiveLocale);
 

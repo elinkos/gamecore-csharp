@@ -4,6 +4,9 @@ using Game.Core.Persistence;
 using Game.Core.Serialization;
 using Game.Infrastructure.Persistence;
 
+using Game.Foundation.Serialization;
+using Game.Foundation.Hosting.Persistence;
+
 namespace Game.Tests.Persistence;
 
 /// <summary>J 组：日志行为（P2，只锁关键路径）——损坏文件记 Warning、成功保存记 Info。</summary>

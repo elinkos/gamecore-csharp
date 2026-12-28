@@ -3,6 +3,9 @@ using Game.Application;
 using Game.Core.Serialization;
 using Game.Infrastructure.Persistence;
 
+using Game.Foundation.Serialization;
+using Game.Foundation.Hosting.Persistence;
+
 namespace Game.Tests.Persistence;
 
 /// <summary>E 组：<see cref="LocalUserSettingsStore"/>（P1）——往返、缺失、版本边界、损坏、空参数、自定义路径。</summary>

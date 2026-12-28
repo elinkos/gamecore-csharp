@@ -13,6 +13,9 @@ using Game.Content.Loading;
 using Game.Core.Model.Character;
 using Game.Core.Story;
 
+using Game.Foundation.Persistence;
+using Game.Foundation.Serialization;
+
 namespace Game.Tests;
 
 public sealed class SaveGameTests

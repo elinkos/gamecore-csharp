@@ -1,4 +1,4 @@
-using Game.Core.Abstractions;
+using Game.Foundation.Abstractions;
 using Game.Core.Story;
 
 namespace Game.Application.Composition;

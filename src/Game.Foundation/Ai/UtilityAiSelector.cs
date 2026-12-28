@@ -1,4 +1,4 @@
-namespace Game.Core.Ai;
+namespace Game.Foundation.Ai;
 
 public sealed record UtilityConsideration(
     string Name,

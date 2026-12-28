@@ -1,6 +1,6 @@
 using System.Linq;
 
-namespace Game.Infrastructure.Persistence;
+namespace Game.Foundation.Hosting.Persistence;
 
 internal static class PersistencePath
 {

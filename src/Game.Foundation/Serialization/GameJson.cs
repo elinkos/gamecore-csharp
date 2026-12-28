@@ -5,7 +5,7 @@ using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using System.Text.Unicode;
 
-namespace Game.Core.Serialization;
+namespace Game.Foundation.Serialization;
 
 public static class GameJson
 {

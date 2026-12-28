@@ -1,5 +1,5 @@
 using System.Globalization;
-using Game.Core.Abstractions;
+using Game.Foundation.Abstractions;
 using Game.Core.Definitions;
 using Game.Core.Definitions.Skills;
 using Game.Core.Model;

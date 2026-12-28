@@ -1,6 +1,6 @@
 using System.Text.Json.Serialization;
 using Game.Core;
-using Game.Core.Abstractions;
+using Game.Foundation.Abstractions;
 using Game.Core.Affix;
 
 namespace Game.Core.Battle;

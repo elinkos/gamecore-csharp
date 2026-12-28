@@ -1,10 +1,11 @@
-using Game.Core;
-using Game.Core.Model;
-using Game.Core.Runtime;
-using Game.Core.Serialization;
-using Game.Core.StatusEffects;
+using Game.Foundation;
+using Game.Foundation.Model;
+using Game.Foundation.Runtime;
+using Game.Foundation.Serialization;
+using Game.Foundation.StatusEffects;
 
-namespace Game.Core.Abilities;
+
+namespace Game.Foundation.Abilities;
 
 public enum AbilityPhase
 {
@@ -550,7 +551,7 @@ public sealed class GameplayAbilitySystem
             {
                 var cost = def.Costs[0];
                 var attrKey = cost.AttributeId.Trim();
-                if (!_attributes.ContainsKey(attrKey) || GetAttributeCurrent(attrKey) + 1e-9 < cost.Amount)
+                if (!_attributes.ContainsKey(attrKey) || GetAttributeBase(attrKey) + 1e-9 < cost.Amount)
                 {
                     return new AbilityActivationResult(false, AbilityActivationRejectionReason.InsufficientCost, attrKey);
                 }
@@ -573,7 +574,7 @@ public sealed class GameplayAbilitySystem
 
                 foreach (var pair in _scratchCosts)
                 {
-                    if (GetAttributeCurrent(pair.Key) + 1e-9 < pair.Value)
+                    if (GetAttributeBase(pair.Key) + 1e-9 < pair.Value)
                     {
                         return new AbilityActivationResult(false, AbilityActivationRejectionReason.InsufficientCost, pair.Key);
                     }
@@ -1130,6 +1131,11 @@ public sealed class GameplayAbilitySystem
         {
             var refMax = isCurrentEval ? GetAttributeCurrent(slot.MaxAttributeId) : GetAttributeBase(slot.MaxAttributeId);
             effectiveMax = effectiveMax.HasValue ? Math.Min(effectiveMax.Value, refMax) : refMax;
+        }
+
+        if (slot.MinValue.HasValue && effectiveMax.HasValue && effectiveMax.Value < slot.MinValue.Value)
+        {
+            effectiveMax = slot.MinValue.Value;
         }
 
         if (effectiveMax.HasValue && result > effectiveMax.Value)

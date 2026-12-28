@@ -1,7 +1,7 @@
-	using Game.Core.Abstractions;
+	using Game.Foundation.Abstractions;
 	using Game.Core;
 	using Game.Core.Definitions;
-	using Game.Core.Engine;
+	using Game.Foundation.Engine;
 	using Game.Core.Model;
 
 namespace Game.Application;

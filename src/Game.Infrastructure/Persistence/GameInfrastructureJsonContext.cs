@@ -6,6 +6,8 @@ using Game.Core.Persistence;
 using Game.Core.Serialization;
 using Game.Infrastructure.Online;
 
+using Game.Foundation.Serialization;
+
 namespace Game.Infrastructure.Persistence;
 
 [JsonSourceGenerationOptions(

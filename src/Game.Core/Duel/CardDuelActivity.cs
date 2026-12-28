@@ -1,5 +1,5 @@
-using Game.Core.Abstractions;
-using Game.Core.Engine;
+using Game.Foundation.Abstractions;
+using Game.Foundation.Engine;
 
 namespace Game.Core.Duel;
 

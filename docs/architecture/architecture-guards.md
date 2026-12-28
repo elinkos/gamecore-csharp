@@ -63,7 +63,7 @@
 
 ### 规则组 E：规则层禁直接平台时钟/随机（roadmap Step 3）
 
-能力端口：`Game.Core.Abstractions.IClock`/`SystemClock`（时钟）、`IRandomService`/`SystemRandomService`/`DeterministicRandomService`（随机，已有）。装配入口 `GameSession` 以可选构造参数接收并传给子服务（internal 读取属性，不扩公开服务面）。
+能力端口：`Game.Foundation.Abstractions.IClock`/`SystemClock`（时钟）、`IRandomService`/`SystemRandomService`/`DeterministicRandomService`（随机，已有）。装配入口 `GameSession` 以可选构造参数接收并传给子服务（internal 读取属性，不扩公开服务面）。
 
 | ID | 规则 | 豁免（显式清单，只减不增） |
 |---|---|---|

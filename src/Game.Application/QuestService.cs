@@ -1,4 +1,4 @@
-using Game.Core.Abstractions;
+using Game.Foundation.Abstractions;
 using Game.Core.Model;
 using Game.Core.Model.Character;
 using Game.Core.Quest;

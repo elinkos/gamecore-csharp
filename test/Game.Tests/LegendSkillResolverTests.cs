@@ -1,6 +1,6 @@
 using Game.Core.Battle;
 using Game.Core.Definitions.Skills;
-using Game.Core.Engine;
+using Game.Foundation.Engine;
 using Game.Core.Model.Skills;
 
 namespace Game.Tests;

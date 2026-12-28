@@ -1,5 +1,5 @@
 using Game.Core.Affix;
-using Game.Core.Abstractions;
+using Game.Foundation.Abstractions;
 using Game.Core.Cultivation;
 using Game.Core.Definitions;
 using Game.Core.Items;

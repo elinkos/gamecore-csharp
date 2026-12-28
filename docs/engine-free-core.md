@@ -10,8 +10,8 @@
 
 | 层 | 项目 | 项目引用 |
 |---|---|---|
-| 基础底座 | `src/Game.Foundation` | 无（零 NuGet，类型沿用 `Game.Core.*` 命名空间以保持源码兼容） |
-| 纯宿主底座 | `src/Game.Foundation.Hosting` | Game.Foundation（零 RPG / 零 `StoryDsl.Runtime` / 零 NuGet；持久化端口与 `ModularRuntimeHost` 沿用 `Game.Infrastructure.*` 命名空间以保持源码兼容） |
+| 基础底座 | `src/Game.Foundation` | 无（零 NuGet，命名空间 `Game.Foundation.*`） |
+| 纯宿主底座 | `src/Game.Foundation.Hosting` | Game.Foundation（零 RPG / 零 `StoryDsl.Runtime` / 零 NuGet，命名空间 `Game.Foundation.Hosting.*`） |
 | DSL | `src/StoryDsl.Runtime` | 无 |
 | 内核 | `src/Game.Core` | Game.Foundation、StoryDsl.Runtime |
 | 内容 | `src/Game.Content` | Game.Core、StoryDsl.Runtime |

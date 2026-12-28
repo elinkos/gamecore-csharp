@@ -1,7 +1,7 @@
-using Game.Core.Abstractions;
-using Game.Core.Engine;
+using Game.Foundation.Abstractions;
+using Game.Foundation.Engine;
 
-namespace Game.Core.Networking;
+namespace Game.Foundation.Networking;
 
 public enum NetworkConnectionState
 {

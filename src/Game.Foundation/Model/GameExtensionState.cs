@@ -1,8 +1,9 @@
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
-using Game.Core.Persistence;
+using Game.Foundation.Persistence;
 
-namespace Game.Core.Model;
+
+namespace Game.Foundation.Model;
 
 /// <summary>
 /// 通用扩展状态包（GameId / 功能模块无关的持久化扩展槽位）：

@@ -11,7 +11,7 @@ namespace Game.Tests;
 /// <summary>
 /// 系统时间边界（规则组 J）的行为级覆盖：
 /// 协议 DTO 必须是纯数据（默认时间戳为零值，不在属性初始化器里读时钟）；
-/// 真正的“当前时间”由服务经注入的 <see cref="Game.Core.Abstractions.IClock"/> 显式赋值。
+/// 真正的“当前时间”由服务经注入的 <see cref="Game.Foundation.Abstractions.IClock"/> 显式赋值。
 /// </summary>
 public sealed class OnlineClockInjectionTests
 {

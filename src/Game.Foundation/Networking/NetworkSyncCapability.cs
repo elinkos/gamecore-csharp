@@ -1,6 +1,6 @@
-using Game.Core.Runtime;
+using Game.Foundation.Runtime;
 
-namespace Game.Core.Networking;
+namespace Game.Foundation.Networking;
 
 /// <summary>引擎无关 3D 向量值类型，供动作移动预测、纠偏与远端插值复用（零 GC 分配）。</summary>
 public readonly record struct NetVec3(float X, float Y, float Z)

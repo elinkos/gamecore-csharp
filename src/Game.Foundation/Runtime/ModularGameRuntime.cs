@@ -1,16 +1,17 @@
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
-using Game.Core.Abstractions;
-using Game.Core.Ai;
-using Game.Core.Engine;
-using Game.Core.Localization;
-using Game.Core.Model;
-using Game.Core.Persistence;
-using Game.Core.Serialization;
-using Game.Core.Simulation;
-using Game.Core.StatusEffects;
+using Game.Foundation.Abstractions;
+using Game.Foundation.Ai;
+using Game.Foundation.Engine;
+using Game.Foundation.Localization;
+using Game.Foundation.Model;
+using Game.Foundation.Persistence;
+using Game.Foundation.Serialization;
+using Game.Foundation.Simulation;
+using Game.Foundation.StatusEffects;
 
-namespace Game.Core.Runtime;
+
+namespace Game.Foundation.Runtime;
 
 /// <summary>
 /// 模块化运行时的单节序列化载荷：携带节点版本号与 NativeAOT 兼容的 JSON 数据树。

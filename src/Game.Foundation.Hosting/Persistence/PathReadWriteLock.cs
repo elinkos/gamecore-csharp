@@ -1,4 +1,4 @@
-namespace Game.Infrastructure.Persistence;
+namespace Game.Foundation.Hosting.Persistence;
 
 /// <summary>
 /// 进程内按「规范化绝对路径」注册的读写锁管理器：让同一进程里的原子写入（换名段）与读档互斥。

@@ -1,4 +1,4 @@
-namespace Game.Core;
+namespace Game.Foundation;
 
 /// <summary>
 /// 共享层级 GameplayTag 展开与引用计数工具：

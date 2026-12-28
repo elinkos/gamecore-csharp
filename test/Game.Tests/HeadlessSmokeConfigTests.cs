@@ -9,6 +9,8 @@ using Game.Core.Serialization;
 using Game.Core.Story;
 using Game.Headless;
 
+using Game.Foundation.Serialization;
+
 namespace Game.Tests;
 
 [Trait("Scope", "HostRepo")]

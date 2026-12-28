@@ -1,4 +1,4 @@
-namespace Game.Infrastructure.Persistence;
+namespace Game.Foundation.Hosting.Persistence;
 
 public enum PersistenceReadStatus
 {

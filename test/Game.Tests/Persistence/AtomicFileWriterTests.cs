@@ -1,5 +1,7 @@
 using Game.Infrastructure.Persistence;
 
+using Game.Foundation.Hosting.Persistence;
+
 namespace Game.Tests.Persistence;
 
 /// <summary>

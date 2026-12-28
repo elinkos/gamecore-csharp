@@ -4,6 +4,8 @@ using Game.Core.Persistence;
 using Game.Infrastructure.Online;
 using Game.Infrastructure.Persistence;
 
+using Game.Foundation.Hosting.Persistence;
+
 namespace Game.Tests.Persistence;
 
 public sealed class InMemoryPersistenceStorageTests
@@ -32,7 +34,7 @@ public sealed class InMemoryPersistenceStorageTests
         saveStore.SaveCurrentSessionToAutoSave();
         profileStore.SaveCurrentProfile();
         settingsStore.Save(new UserSettingsRecord(UserSettingsRecord.CurrentVersion, false, true, true, true, 3, false, true));
-        onlineSettingsStore.Save(new OnlineSettingsRecord(OnlineSettingsRecord.CurrentVersion, true, "https://example.test/", 2000, true, "sec"));
+        onlineSettingsStore.Save(new OnlineSettingsRecord(OnlineSettingsRecord.CurrentVersion, true, "https://example.test/", 2000, true));
         var identity = onlineIdentityStore.LoadOrCreate(fixedNow);
 
         Assert.True(saveStore.HasSave(1));
@@ -85,7 +87,7 @@ public sealed class InMemoryPersistenceStorageTests
         Assert.Equal(HttpOnlineServiceOptions.DefaultBattleReportSignatureTimestampHeader, options.BattleReportSignatureTimestampHeader);
     }
 
-    private sealed class FixedTestClock(DateTimeOffset utcNow) : Game.Core.Abstractions.IClock
+    private sealed class FixedTestClock(DateTimeOffset utcNow) : Game.Foundation.Abstractions.IClock
     {
         public DateTimeOffset UtcNow { get; } = utcNow;
     }

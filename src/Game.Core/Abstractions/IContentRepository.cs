@@ -14,7 +14,7 @@ using Game.Core.Roster;
 using Game.Core.Story;
 using Game.Core.WorldBoss;
 
-namespace Game.Core.Abstractions;
+namespace Game.Foundation.Abstractions;
 
 public interface IContentRepository :
     IBattleContent, IStoryContent, IWorldContent, IItemContent, IShopContent, IProgressionContent

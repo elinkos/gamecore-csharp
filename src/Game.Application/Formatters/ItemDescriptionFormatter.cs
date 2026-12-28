@@ -1,5 +1,5 @@
 using System.Text;
-using Game.Core.Abstractions;
+using Game.Foundation.Abstractions;
 using Game.Core.Definitions;
 using Game.Core.Model;
 

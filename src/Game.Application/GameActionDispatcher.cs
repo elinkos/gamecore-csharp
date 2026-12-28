@@ -1,5 +1,5 @@
 using Game.Core.Definitions;
-using Game.Core.Abstractions;
+using Game.Foundation.Abstractions;
 using Game.Core.Event;
 using Game.Core.Quest;
 using Game.Application.Composition;

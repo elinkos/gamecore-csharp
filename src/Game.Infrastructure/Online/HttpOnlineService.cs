@@ -7,7 +7,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using Game.Application;
-using Game.Core.Abstractions;
+using Game.Foundation.Abstractions;
 using Game.Core.Serialization;
 using Game.Infrastructure.Persistence;
 

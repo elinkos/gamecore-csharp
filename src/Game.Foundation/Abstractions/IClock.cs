@@ -1,4 +1,4 @@
-namespace Game.Core.Abstractions;
+namespace Game.Foundation.Abstractions;
 
 /// <summary>
 /// 时钟能力端口。规则层（Core/Application 规则路径）不得直接读取系统时间；

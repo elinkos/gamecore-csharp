@@ -1,3 +1,5 @@
+using Game.Foundation.Persistence;
+
 namespace Game.Core.Persistence;
 
 /// <summary>

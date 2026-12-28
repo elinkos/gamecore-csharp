@@ -1,5 +1,5 @@
 using System.Text.Json.Serialization;
-using Game.Core.Abstractions;
+using Game.Foundation.Abstractions;
 using Game.Core.Model;
 
 namespace Game.Core.Definitions.Skills;

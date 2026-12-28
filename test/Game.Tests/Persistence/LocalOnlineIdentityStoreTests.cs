@@ -3,6 +3,9 @@ using Game.Application;
 using Game.Core.Serialization;
 using Game.Infrastructure.Persistence;
 
+using Game.Foundation.Serialization;
+using Game.Foundation.Hosting.Persistence;
+
 namespace Game.Tests.Persistence;
 
 /// <summary>G 组：<see cref="LocalOnlineIdentityStore"/>（P0，身份稳定性）——新建落盘、跨实例恢复同一 GuestId、非法/版本/损坏回落新建、Touch 时间、空参数。</summary>

@@ -1,5 +1,5 @@
 using Game.Core.Story;
-using Game.Core.Abstractions;
+using Game.Foundation.Abstractions;
 using Game.Application.Composition;
 using StoryDsl;
 

@@ -1,5 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
-using Game.Core.Abstractions;
+using Game.Foundation.Abstractions;
 using Game.Core.Cultivation;
 using Game.Core.Crafting;
 using Game.Core.Activity;

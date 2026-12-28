@@ -1,4 +1,4 @@
-using Game.Core.Abstractions;
+using Game.Foundation.Abstractions;
 using Game.Core.Affix;
 using Game.Core.Definitions.Skills;
 using Game.Core.Model;

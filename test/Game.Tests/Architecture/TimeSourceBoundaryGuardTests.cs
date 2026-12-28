@@ -5,7 +5,7 @@ namespace Game.Tests.Architecture;
 /// <summary>
 /// 规则组 J：系统时间读取边界（时钟端口）。
 /// <para>
-/// 核心/应用/基础设施层只能经注入的 <see cref="Game.Core.Abstractions.IClock"/> 读取时间，
+/// 核心/应用/基础设施层只能经注入的 <see cref="Game.Foundation.Abstractions.IClock"/> 读取时间，
 /// 不得直接读系统时钟。规则层（Game.Core / Game.Application）、基础设施层（Game.Infrastructure）
 /// 与宿主（Game.Godot）都在扫描范围；核心侧唯一豁免是时钟端口实现本身（<c>Abstractions/IClock.cs</c>）。
 /// </para>

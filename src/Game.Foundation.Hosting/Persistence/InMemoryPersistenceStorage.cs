@@ -1,4 +1,4 @@
-namespace Game.Infrastructure.Persistence;
+namespace Game.Foundation.Hosting.Persistence;
 
 /// <summary>
 /// 纯内存的 <see cref="IPersistenceStorage"/> 实现：零磁盘 I/O，适用于单元测试、无文件系统宿主

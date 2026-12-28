@@ -1,6 +1,6 @@
 using System.Globalization;
 using System.Text;
-using Game.Core.Abstractions;
+using Game.Foundation.Abstractions;
 using Game.Core.Affix;
 using Game.Core.Battle;
 using Game.Core.Definitions.Skills;

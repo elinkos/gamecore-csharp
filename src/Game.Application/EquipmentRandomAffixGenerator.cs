@@ -1,11 +1,11 @@
 using System.Globalization;
 using Game.Core;
-using Game.Core.Abstractions;
+using Game.Foundation.Abstractions;
 using Game.Core.Affix;
 using Game.Core.Definitions;
 using Game.Core.Definitions.Skills;
 using Game.Core.Model;
-using Game.Core.Engine;
+using Game.Foundation.Engine;
 
 namespace Game.Application;
 

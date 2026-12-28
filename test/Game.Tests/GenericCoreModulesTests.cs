@@ -1,15 +1,18 @@
 using System.Text.Json;
 using Game.Application;
-using Game.Core.Abstractions;
-using Game.Core.Ai;
-using Game.Core.Localization;
+using Game.Foundation.Abstractions;
+using Game.Foundation.Ai;
+using Game.Foundation.Localization;
 using Game.Core.Model;
 using Game.Core.Persistence;
 using Game.Core.Serialization;
-using Game.Core.Simulation;
-using Game.Core.StatusEffects;
+using Game.Foundation.Simulation;
+using Game.Foundation.StatusEffects;
 using Game.Infrastructure.Persistence;
 using Game.Tests.Persistence;
+
+using Game.Foundation.Model;
+using Game.Foundation.Hosting.Persistence;
 
 namespace Game.Tests;
 

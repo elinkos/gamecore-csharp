@@ -1,6 +1,6 @@
 using Game.Core.Model;
-using Game.Core.Abstractions;
-using Game.Core.Engine;
+using Game.Foundation.Abstractions;
+using Game.Foundation.Engine;
 using Game.Core.Definitions;
 
 namespace Game.Core.Battle;

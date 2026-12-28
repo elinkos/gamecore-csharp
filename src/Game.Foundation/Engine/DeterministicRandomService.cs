@@ -1,6 +1,6 @@
-using Game.Core.Abstractions;
+using Game.Foundation.Abstractions;
 
-namespace Game.Core.Engine;
+namespace Game.Foundation.Engine;
 
 public sealed class DeterministicRandomService : IRandomService
 {

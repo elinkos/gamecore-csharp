@@ -6,6 +6,9 @@ using Game.Core.Persistence;
 using Game.Core.Serialization;
 using Xunit;
 
+using Game.Foundation.Persistence;
+using Game.Foundation.Serialization;
+
 namespace Game.Tests;
 
 /// <summary>

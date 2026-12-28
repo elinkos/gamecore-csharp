@@ -1,11 +1,14 @@
 using System.Text.Json.Serialization;
-using Game.Core.Abstractions;
+using Game.Foundation.Abstractions;
 using Game.Core.Event;
 using Game.Core.Model;
 using Game.Core.Model.Character;
 using Game.Core.Quest;
 using Game.Core.Romance;
 using Game.Core.Online;
+
+using Game.Foundation.Model;
+using Game.Foundation.Persistence;
 
 namespace Game.Core.Persistence;
 

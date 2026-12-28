@@ -2,14 +2,17 @@ using System.Text.Json;
 using Game.Application;
 using Game.Content.Games;
 using Game.Content.Loading;
-using Game.Core.Abstractions;
+using Game.Foundation.Abstractions;
 using Game.Core.Battle;
 using Game.Core.Duel;
-using Game.Core.Engine;
+using Game.Foundation.Engine;
 using Game.Core.Model;
 using Game.Core.Persistence;
 using Game.Core.Serialization;
 using Xunit;
+
+using Game.Foundation.Persistence;
+using Game.Foundation.Serialization;
 
 namespace Game.Tests;
 

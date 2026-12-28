@@ -114,7 +114,7 @@ public sealed class OnlineRewardServiceTests
 
     private static GameSession CreateSession(
         IOnlineService onlineService,
-        Game.Core.Abstractions.IContentRepository repository)
+        Game.Foundation.Abstractions.IContentRepository repository)
     {
         var state = new GameState();
         state.Adventure.SetWorldviewId("xianwu");

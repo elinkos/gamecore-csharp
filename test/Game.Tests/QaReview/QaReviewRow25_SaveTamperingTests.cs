@@ -6,6 +6,9 @@ using Game.Core.Serialization;
 using Game.Infrastructure.Persistence;
 using Game.Tests.Persistence;
 
+using Game.Foundation.Serialization;
+using Game.Foundation.Hosting.Persistence;
+
 namespace Game.Tests.QaReview;
 
 /// <summary>

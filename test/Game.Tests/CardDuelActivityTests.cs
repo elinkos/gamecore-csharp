@@ -1,7 +1,7 @@
 using Game.Application;
-using Game.Core.Abstractions;
+using Game.Foundation.Abstractions;
 using Game.Core.Duel;
-using Game.Core.Engine;
+using Game.Foundation.Engine;
 using Game.Core.Model;
 using Game.Core.Persistence;
 using Xunit;

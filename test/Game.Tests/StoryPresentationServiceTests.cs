@@ -6,6 +6,8 @@ using Game.Core.Serialization;
 using Game.Core.Story;
 using System.Text.Json;
 
+using Game.Foundation.Serialization;
+
 namespace Game.Tests;
 
 public sealed class StoryPresentationServiceTests

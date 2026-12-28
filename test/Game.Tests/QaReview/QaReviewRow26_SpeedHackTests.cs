@@ -7,7 +7,7 @@ namespace Game.Tests.QaReview;
 /// QA 评审表第 26 行（专项测试/安全性测试 · 客户端作弊 · 加速器与变速）在核心中的对应面。
 /// 原名：原测试目标「加速器与变速」；原步骤「加速状态下打副本、刷 CD、抢限时活动」；
 /// 原预期「服务端以服务器时间判定，异常行为被拦截或标记；不得因加速获得额外收益」。
-/// 核心的时间入口是 <see cref="Game.Core.Abstractions.IClock"/>（可注入），没有"服务器时间"概念，
+/// 核心的时间入口是 <see cref="Game.Foundation.Abstractions.IClock"/>（可注入），没有"服务器时间"概念，
 /// 也没有对时间跳跃频率/合理性的检测；本组验证"注入时钟连续快进"能否无限领取每日收益。
 /// </summary>
 public sealed class QaReviewRow26_SpeedHackTests
