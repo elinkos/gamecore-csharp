@@ -9,13 +9,11 @@ namespace Game.Foundation.Hosting.Persistence;
 /// </para>
 /// <para>
 /// 键：<see cref="Path.GetFullPath(string)"/> 规范化后的绝对路径；Windows 下用 <see cref="StringComparer.OrdinalIgnoreCase"/>。
-/// 锁对象是进程级静态的，跨多个 <see cref="LocalSaveStore"/> 实例共享（写方与读方常是不同实例、同一目录）。
+/// 锁对象是进程级静态的，跨多个 <see cref="FileSystemPersistenceStorage"/> 实例共享（写方与读方常是不同实例、同一目录）。
 /// </para>
 /// <para>
-/// 键数量天然有限：运行时只有 4 个存档槽 + 自动存档 + profile / 在线身份 / 在线设置 / 用户设置等个位数文件。
-/// 因此不做清理：每个被访问过的路径常驻一把轻量 <see cref="ReaderWriterLockSlim"/>（约百字节），
-/// 进程退出即释放；测试进程会为每个临时根目录登记少量键，同样随进程结束回收。若将来出现按玩家输入
-/// 生成路径的调用方，需要补上引用计数/过期回收。
+/// 缓存上限为 <c>MaxCachedLocks = 256</c>：通过引用计数 + LRU 队列在超过上限时回收空闲（<c>RefCount == 0</c>）锁项并释放 <see cref="ReaderWriterLockSlim"/>；
+/// 被并发持有中的锁不会被提前驱逐。
 /// </para>
 /// <para>
 /// 递归策略固定为 <see cref="LockRecursionPolicy.NoRecursion"/>：持有读锁再取写锁、或重复取同类锁会直接抛

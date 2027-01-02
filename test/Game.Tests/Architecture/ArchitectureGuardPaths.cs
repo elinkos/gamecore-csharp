@@ -14,7 +14,7 @@ internal static class ArchitectureGuardPaths
 
     public static string TestRoot => Path.Combine(RepoRoot, "test");
 
-    /// <summary>六个纯净非宿主（无引擎、无旧题材层）核心与可选模块程序集。</summary>
+    /// <summary>七个纯净非宿主（无引擎、无旧题材层）核心与可选模块程序集。</summary>
     public static IReadOnlyList<string> NonHostAssemblyNames { get; } =
     [
         "Game.Foundation",
@@ -22,6 +22,7 @@ internal static class ArchitectureGuardPaths
         "Game.Modules.Economy",
         "Game.Modules.Quests",
         "Game.Modules.Cards",
+        "Game.Modules.TurnQueue",
         "StoryDsl.Runtime",
     ];
 

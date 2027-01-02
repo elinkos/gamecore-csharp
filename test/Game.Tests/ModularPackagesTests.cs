@@ -5,6 +5,7 @@ using Game.Foundation.Runtime;
 using Game.Modules.Cards;
 using Game.Modules.Economy;
 using Game.Modules.Quests;
+using Game.Modules.TurnQueue;
 using Xunit;
 
 namespace Game.Tests;
@@ -192,5 +193,118 @@ public sealed class ModularPackagesTests
         Assert.Equal(2, r2.GetService<TurnQueueController>().Round);
         Assert.Equal("hero", r2.GetService<TurnQueueController>().CurrentActorId);
         Assert.Equal(3, r2.GetService<TurnQueueController>().GetActionPoints());
+    }
+
+    [Fact]
+    public void PostAuditRegressions_ModulesAndHostEdgeCases()
+    {
+        // 1. Economy: 净额预检与顺序无关（背包上限 1 时 [+new, -old] 同样成功）
+        var econ = new EconomySystem(
+            initialItems: new Dictionary<string, int> { ["old_item"] = 1 },
+            maxDistinctItems: 1);
+        var swap = econ.ExecuteTransaction(new AtomicTransactionPlan(
+            Items: [new ItemDelta("new_item", 1), new ItemDelta("old_item", -1)]));
+        Assert.True(swap.Success);
+        Assert.Equal(0, econ.GetItemCount("old_item"));
+        Assert.Equal(1, econ.GetItemCount("new_item"));
+
+        // 2. Economy: RollLoot 支持 MaxQuantity == int.MaxValue 不溢出
+        var loot = EconomySystem.RollLoot(
+            new LootTableDefinition("huge", [new LootEntry("dust", Weight: 1, MinQuantity: int.MaxValue - 1, MaxQuantity: int.MaxValue)], RollCount: 1),
+            new DeterministicRandomService(seed: 123));
+        Assert.Single(loot);
+        Assert.InRange(loot[0].Amount, int.MaxValue - 1, int.MaxValue);
+
+        // 3. Economy: Restore 拒绝 Trim 后重复键
+        Assert.Throws<InvalidDataException>(() =>
+            econ.Restore(new EconomySnapshot(
+                new Dictionary<string, long> { ["gold"] = 10, [" gold "] = 20 },
+                new Dictionary<string, int>())));
+
+        // 4. Quests: RecordEvent 回调重入 TryFail 后不被覆盖回 ReadyToClaim；Restore 不广播事件且拦空白目标键
+        using (var rt = new ModularRuntimeBuilder("quest-reentry")
+                   .AddCapability(new QuestsCapability([
+                       new QuestDefinition("q1", "Q1", [new QuestObjectiveDefinition("o1", "hit", TargetCount: 1)]),
+                       new QuestDefinition("q2", "Q2", [new QuestObjectiveDefinition("o2", "go", TargetCount: 1)], PrerequisiteQuestIds: ["q1"]),
+                   ]))
+                   .Build())
+        {
+            var q = rt.GetService<QuestTracker>();
+            var statusEvents = 0;
+            rt.Context.Events.Subscribe<QuestProgressChangedEvent>(
+                QuestTracker.ProgressChangedTopic,
+                _ => q.TryFail("q1"));
+            rt.Context.Events.Subscribe<QuestStatusChangedEvent>(
+                QuestTracker.StatusChangedTopic,
+                _ => statusEvents++);
+
+            q.RecordEvent("hit", 1);
+            Assert.Equal(QuestStatus.Failed, q.GetStatus("q1"));
+
+            statusEvents = 0;
+            q.Restore(new QuestsSnapshot([new QuestProgressRecord("q1", QuestStatus.Completed, new Dictionary<string, int>())]));
+            Assert.Equal(QuestStatus.Active, q.GetStatus("q2"));
+            Assert.Equal(0, statusEvents);
+
+            Assert.Throws<InvalidDataException>(() =>
+                q.Restore(new QuestsSnapshot([
+                    new QuestProgressRecord("q1", QuestStatus.Active, new Dictionary<string, int> { ["  "] = 1 }),
+                ])));
+        }
+
+        // 5. TurnQueue: RemoveActor 移除当前行动者（索引 0 与 >0）不崩溃且推进到下一角色/下一轮；Restore 校验严格
+        var tq = new TurnQueueController(["main"], defaultMaxAp: 2);
+        tq.AddActor("a", initiative: 30);
+        tq.AddActor("b", initiative: 20);
+        tq.AddActor("c", initiative: 10);
+        tq.Start();
+        Assert.Equal("a", tq.CurrentActorId);
+        Assert.True(tq.RemoveActor("a")); // index 0
+        Assert.Equal("b", tq.CurrentActorId);
+        Assert.True(tq.AdvancePhase()); // b ends turn -> c
+        Assert.Equal("c", tq.CurrentActorId);
+        Assert.True(tq.RemoveActor("c")); // index > 0 at tail -> round 2, b
+        Assert.Equal(2, tq.Round);
+        Assert.Equal("b", tq.CurrentActorId);
+        Assert.True(tq.SetActorAlive("b", false));
+        Assert.Throws<InvalidDataException>(() =>
+            tq.Restore(new TurnQueueSnapshot(true, 1, 0, 0, [], [new TurnActorState("b", 1, 1, 1)])));
+        Assert.Throws<InvalidDataException>(() =>
+            tq.Restore(new TurnQueueSnapshot(true, 1, 0, 0, ["b", "b"], [new TurnActorState("b", 1, 1, 1)])));
+
+        // 6. PortableDefault 枚举字符串线格式验证（CardZone / QuestStatus）
+        var deckJson = System.Text.Json.JsonSerializer.Serialize(
+            new DeckSnapshot(2, [new CardInstance(1, "strike")], [], [], []),
+            CardsJsonContext.PortableDefault.DeckSnapshot);
+        Assert.Contains("\"Draw\"", deckJson, StringComparison.Ordinal);
+        var questJson = System.Text.Json.JsonSerializer.Serialize(
+            new QuestsSnapshot([new QuestProgressRecord("q1", QuestStatus.ReadyToClaim, new Dictionary<string, int>())]),
+            QuestsJsonContext.PortableDefault.QuestsSnapshot);
+        Assert.Contains("\"ReadyToClaim\"", questJson, StringComparison.Ordinal);
+
+        // 7. ModularRuntimeHost: FormatInvalid 分类、捕获 InvalidOperationException、拒绝 "."/".."、Dispose 后抛异常
+        var storage = new InMemoryPersistenceStorage();
+        using (var host = new ModularRuntimeHost(
+                   storage,
+                   () => new ModularRuntimeBuilder("host-audit")
+                       .AddCapability(new CardsCapability())
+                       .Build()))
+        {
+            Assert.Throws<ArgumentException>(() => host.SaveNamed(".."));
+            Assert.Throws<ArgumentException>(() => host.SaveNamed("."));
+
+            storage.WriteAllText("saves/slot-1.json", """{"format":"wrong.v0","version":1,"gameId":"host-audit","savedAtUtc":"2026-12-15T00:00:00Z","sections":{}}""");
+            Assert.False(host.TryLoadSlot(1, out _, out var badFormatReason, out _));
+            Assert.Equal(ModularLoadFailureReason.InvalidFormat, badFormatReason);
+
+            storage.WriteAllText("saves/slot-2.json", """{"format":"modular-game.v1","version":1,"gameId":"host-audit","savedAtUtc":"2026-12-15T00:00:00Z","sections":{"core.extensions":{"version":1,"data":{"entries":{"":"oops"}}}}}""");
+            Assert.False(host.TryLoadSlot(2, out _, out var badOpReason, out _));
+            Assert.Equal(ModularLoadFailureReason.InvalidFormat, badOpReason);
+        }
+
+        using var disposedHost = new ModularRuntimeHost(storage, () => new ModularRuntimeBuilder("host-disp").Build());
+        disposedHost.Dispose();
+        Assert.Throws<ObjectDisposedException>(() => disposedHost.HasSlot(1));
+        Assert.Throws<ObjectDisposedException>(() => disposedHost.DeleteSlot(1));
     }
 }

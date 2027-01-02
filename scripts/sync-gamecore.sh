@@ -159,7 +159,7 @@ if [ "$VERIFY" -eq 1 ]; then
     [ -f "$SYNCED_CSHARP/engine-free-core.sln" ] || { echo "未找到 C# 解决方案文件。" >&2; exit 1; }
     command -v dotnet >/dev/null 2>&1 || { echo "未检测到 dotnet CLI，无法完成 --verify 验证。" >&2; exit 1; }
     dotnet build "$SYNCED_CSHARP/engine-free-core.sln" -c Release --nologo
-    dotnet test "$SYNCED_CSHARP/engine-free-core.sln" -c Release --no-build --filter "Scope!=HostRepo" --nologo
+    dotnet test "$SYNCED_CSHARP/engine-free-core.sln" -c Release --no-build --nologo
   fi
   if [ -n "$SYNCED_LUA" ]; then
     [ -f "$SYNCED_LUA/scripts/run_tests.py" ] || { echo "未找到 Lua 测试脚本。" >&2; exit 1; }

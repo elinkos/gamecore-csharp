@@ -135,6 +135,11 @@ public sealed class StorySession
             throw new StoryExecutionException("Story cursor snapshot contains invalid counters or status.");
         }
 
+        if (snapshot.Frames is null)
+        {
+            throw new StoryExecutionException("Story cursor snapshot frames cannot be null.");
+        }
+
         var frames = snapshot.Frames.ToList();
         var session = new StorySession(
             program,
@@ -393,6 +398,13 @@ public sealed class StorySession
     {
         ArgumentNullException.ThrowIfNull(result);
         var interaction = GetAwaitingInteractionStep();
+        if (interaction.Outcomes.Count == 0)
+        {
+            AdvanceTopFrameStepIndex();
+            _status = StoryCursorStatus.Ready;
+            return;
+        }
+
         if (!interaction.Outcomes.ContainsKey(result.Outcome))
         {
             throw new StoryExecutionException(
@@ -413,13 +425,21 @@ public sealed class StorySession
     {
         ArgumentNullException.ThrowIfNull(result);
         var interaction = GetAwaitingInteractionStep();
+        var interactionModel = ToInteraction(interaction);
+        if (interaction.Outcomes.Count == 0)
+        {
+            AdvanceTopFrameStepIndex();
+            _status = StoryCursorStatus.Ready;
+            await NotifyAsync(observer, new InteractionCompletedEvent(interactionModel, result.Outcome), cancellationToken);
+            return;
+        }
+
         if (!interaction.Outcomes.ContainsKey(result.Outcome))
         {
             throw new StoryExecutionException(
                 $"Interaction '{interaction.Kind}' returned undefined outcome '{result.Outcome}'.");
         }
 
-        var interactionModel = ToInteraction(interaction);
         _frames.Add(new StoryCursorFrame(
             StoryCursorFrameKind.InteractionOutcome,
             0,

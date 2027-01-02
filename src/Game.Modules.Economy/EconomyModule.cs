@@ -51,7 +51,7 @@ public partial class EconomyJsonContext : JsonSerializerContext
 }
 
 /// <summary>
-/// 跨品类通用经济系统：多币种钱包、堆叠背包、预检原子交易与确定性权重掉落表（零题材字段）。
+/// 跨品类通用经济系统：多币种钱包、堆叠背包、净额预检原子交易与确定性权重掉落表（零题材字段）。
 /// </summary>
 public sealed class EconomySystem
 {
@@ -106,7 +106,11 @@ public sealed class EconomySystem
                     throw new ArgumentOutOfRangeException(nameof(initialCurrencies), $"Initial balance for '{k}' cannot be negative.");
                 }
 
-                _currencies[k.Trim()] = v;
+                var key = k.Trim();
+                if (!_currencies.TryAdd(key, v))
+                {
+                    throw new ArgumentException($"Duplicate currency '{key}'.", nameof(initialCurrencies));
+                }
             }
         }
 
@@ -121,6 +125,11 @@ public sealed class EconomySystem
                 }
 
                 var key = k.Trim();
+                if (_items.ContainsKey(key))
+                {
+                    throw new ArgumentException($"Duplicate item '{key}'.", nameof(initialItems));
+                }
+
                 if (v > 0)
                 {
                     EnsureWithinItemLimits(key, v);
@@ -205,14 +214,13 @@ public sealed class EconomySystem
     }
 
     /// <summary>
-    /// 全部预检通过后一次性提交所有币种与物品变更；任一步不足、越界或溢出则零副作用返回失败。
+    /// 先按币种/物品聚合成净变化，再统一校验余额、堆叠上限、溢出与背包槽位容量（与条目顺序无关）。
     /// </summary>
     public TransactionResult ExecuteTransaction(AtomicTransactionPlan plan)
     {
         ArgumentNullException.ThrowIfNull(plan);
 
-        var nextCurrencies = new Dictionary<string, long>(StringComparer.Ordinal);
-        var currencyEvents = new List<WalletChangedEvent>();
+        var currencyDeltas = new Dictionary<string, Int128>(StringComparer.Ordinal);
         if (plan.Currencies is not null)
         {
             foreach (var delta in plan.Currencies)
@@ -224,33 +232,35 @@ public sealed class EconomySystem
                 }
 
                 var key = delta.CurrencyId.Trim();
-                var cur = nextCurrencies.TryGetValue(key, out var staged) ? staged : _currencies.GetValueOrDefault(key);
-                long next;
-                try
-                {
-                    next = checked(cur + delta.Amount);
-                }
-                catch (OverflowException)
-                {
-                    return new TransactionResult(false, "currency_overflow", key);
-                }
-
-                if (next < 0)
-                {
-                    return new TransactionResult(false, "insufficient_currency", key);
-                }
-
-                nextCurrencies[key] = next;
-                if (delta.Amount != 0)
-                {
-                    currencyEvents.Add(new WalletChangedEvent(key, cur, next, delta.Amount));
-                }
+                currencyDeltas[key] = currencyDeltas.GetValueOrDefault(key) + delta.Amount;
             }
         }
 
-        var nextItems = new Dictionary<string, int>(StringComparer.Ordinal);
-        var itemEvents = new List<InventoryChangedEvent>();
-        var distinctCount = _items.Count;
+        var nextCurrencies = new Dictionary<string, long>(currencyDeltas.Count, StringComparer.Ordinal);
+        var currencyEvents = new List<WalletChangedEvent>(currencyDeltas.Count);
+        foreach (var (key, netDelta) in currencyDeltas)
+        {
+            var cur = _currencies.GetValueOrDefault(key);
+            Int128 nextWide = (Int128)cur + netDelta;
+            if (nextWide < 0)
+            {
+                return new TransactionResult(false, "insufficient_currency", key);
+            }
+
+            if (nextWide > long.MaxValue)
+            {
+                return new TransactionResult(false, "currency_overflow", key);
+            }
+
+            var next = (long)nextWide;
+            nextCurrencies[key] = next;
+            if (next != cur)
+            {
+                currencyEvents.Add(new WalletChangedEvent(key, cur, next, next - cur));
+            }
+        }
+
+        var itemDeltas = new Dictionary<string, Int128>(StringComparer.Ordinal);
         if (plan.Items is not null)
         {
             foreach (var delta in plan.Items)
@@ -262,43 +272,52 @@ public sealed class EconomySystem
                 }
 
                 var key = delta.ItemId.Trim();
-                var cur = nextItems.TryGetValue(key, out var staged) ? staged : _items.GetValueOrDefault(key);
-                long nextLong = (long)cur + delta.Amount;
-                if (nextLong < 0)
-                {
-                    return new TransactionResult(false, "insufficient_item", key);
-                }
-
-                if (nextLong > int.MaxValue)
-                {
-                    return new TransactionResult(false, "item_overflow", key);
-                }
-
-                var next = (int)nextLong;
-                if (_itemSpecs.TryGetValue(key, out var spec) && next > spec.MaxStack)
-                {
-                    return new TransactionResult(false, "stack_limit_exceeded", key);
-                }
-
-                if (cur == 0 && next > 0)
-                {
-                    distinctCount++;
-                    if (_maxDistinctItems.HasValue && distinctCount > _maxDistinctItems.Value)
-                    {
-                        return new TransactionResult(false, "inventory_full", key);
-                    }
-                }
-                else if (cur > 0 && next == 0)
-                {
-                    distinctCount--;
-                }
-
-                nextItems[key] = next;
-                if (delta.Amount != 0)
-                {
-                    itemEvents.Add(new InventoryChangedEvent(key, cur, next, delta.Amount));
-                }
+                itemDeltas[key] = itemDeltas.GetValueOrDefault(key) + delta.Amount;
             }
+        }
+
+        var nextItems = new Dictionary<string, int>(itemDeltas.Count, StringComparer.Ordinal);
+        var itemEvents = new List<InventoryChangedEvent>(itemDeltas.Count);
+        var distinctCount = _items.Count;
+        foreach (var (key, netDelta) in itemDeltas)
+        {
+            var cur = _items.GetValueOrDefault(key);
+            Int128 nextWide = (Int128)cur + netDelta;
+            if (nextWide < 0)
+            {
+                return new TransactionResult(false, "insufficient_item", key);
+            }
+
+            if (nextWide > int.MaxValue)
+            {
+                return new TransactionResult(false, "item_overflow", key);
+            }
+
+            var next = (int)nextWide;
+            if (_itemSpecs.TryGetValue(key, out var spec) && next > spec.MaxStack)
+            {
+                return new TransactionResult(false, "stack_limit_exceeded", key);
+            }
+
+            if (cur == 0 && next > 0)
+            {
+                distinctCount++;
+            }
+            else if (cur > 0 && next == 0)
+            {
+                distinctCount--;
+            }
+
+            nextItems[key] = next;
+            if (next != cur)
+            {
+                itemEvents.Add(new InventoryChangedEvent(key, cur, next, next - cur));
+            }
+        }
+
+        if (_maxDistinctItems.HasValue && distinctCount > _maxDistinctItems.Value)
+        {
+            return new TransactionResult(false, "inventory_full");
         }
 
         foreach (var (key, val) in nextCurrencies)
@@ -341,7 +360,7 @@ public sealed class EconomySystem
         return new TransactionResult(true);
     }
 
-    /// <summary>按确定性随机源抽取权重掉落表（零全局 Random）。</summary>
+    /// <summary>按确定性随机源抽取权重掉落表（零全局 Random，无 int.MaxValue 溢出）。</summary>
     public static IReadOnlyList<ItemDelta> RollLoot(LootTableDefinition table, IRandomService random)
     {
         ArgumentNullException.ThrowIfNull(table);
@@ -407,14 +426,28 @@ public sealed class EconomySystem
                     acc += entry.Weight;
                     if (roll < acc)
                     {
-                        var qty = entry.MinQuantity == entry.MaxQuantity
-                            ? entry.MinQuantity
-                            : random.Next(entry.MinQuantity, entry.MaxQuantity + 1);
+                        int qty;
+                        if (entry.MinQuantity == entry.MaxQuantity)
+                        {
+                            qty = entry.MinQuantity;
+                        }
+                        else if (entry.MaxQuantity < int.MaxValue)
+                        {
+                            qty = random.Next(entry.MinQuantity, entry.MaxQuantity + 1);
+                        }
+                        else
+                        {
+                            var span = (double)entry.MaxQuantity - entry.MinQuantity + 1.0;
+                            var offset = Math.Min((int)(random.NextDouble() * span), entry.MaxQuantity - entry.MinQuantity);
+                            qty = entry.MinQuantity + offset;
+                        }
+
                         if (qty > 0)
                         {
                             var key = entry.ItemId.Trim();
                             totals[key] = checked(totals.GetValueOrDefault(key) + qty);
                         }
+
                         break;
                     }
                 }
@@ -436,6 +469,7 @@ public sealed class EconomySystem
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         var stagedCurrencies = new Dictionary<string, long>(StringComparer.Ordinal);
+        var seenCurrencies = new HashSet<string>(StringComparer.Ordinal);
         if (snapshot.Currencies is not null)
         {
             foreach (var (k, v) in snapshot.Currencies)
@@ -445,14 +479,21 @@ public sealed class EconomySystem
                     throw new InvalidDataException($"EconomySnapshot contains invalid currency entry '{k}': {v}.");
                 }
 
+                var key = k.Trim();
+                if (!seenCurrencies.Add(key))
+                {
+                    throw new InvalidDataException($"EconomySnapshot contains duplicate currency key '{key}'.");
+                }
+
                 if (v > 0)
                 {
-                    stagedCurrencies[k.Trim()] = v;
+                    stagedCurrencies[key] = v;
                 }
             }
         }
 
         var stagedItems = new Dictionary<string, int>(StringComparer.Ordinal);
+        var seenItems = new HashSet<string>(StringComparer.Ordinal);
         if (snapshot.Items is not null)
         {
             foreach (var (k, v) in snapshot.Items)
@@ -462,9 +503,14 @@ public sealed class EconomySystem
                     throw new InvalidDataException($"EconomySnapshot contains invalid item entry '{k}': {v}.");
                 }
 
+                var key = k.Trim();
+                if (!seenItems.Add(key))
+                {
+                    throw new InvalidDataException($"EconomySnapshot contains duplicate item key '{key}'.");
+                }
+
                 if (v > 0)
                 {
-                    var key = k.Trim();
                     if (_itemSpecs.TryGetValue(key, out var spec) && v > spec.MaxStack)
                     {
                         throw new InvalidDataException($"EconomySnapshot item '{key}' count {v} exceeds MaxStack {spec.MaxStack}.");

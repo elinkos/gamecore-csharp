@@ -239,7 +239,7 @@ public sealed class StoryCompiler
             if (RequireObject(item, pointer))
             {
                 CheckProperties(item, pointer, ["when", "steps"]);
-                var condition = ReadExpressionProperty(item, "when", pointer, false);
+                var condition = ReadExpressionProperty(item, "when", pointer, false, location.SegmentId, id);
                 var steps = ReadSteps(item, "steps", pointer, location.SegmentId);
                 if (condition is not null && steps is not null)
                     cases.Add(new StoryBranchCase(condition, steps, location with { JsonPointer = pointer }));
@@ -315,29 +315,29 @@ public sealed class StoryCompiler
         var index = 0;
         foreach (var item in element.EnumerateArray())
         {
-            var expression = CompileExpression(item, $"{pointer}/{propertyName}/{index}", valueArguments);
+            var expression = CompileExpression(item, $"{pointer}/{propertyName}/{index}", valueArguments, segmentId: null, stepId: null);
             if (expression is not null) result.Add(expression);
             index++;
         }
         return result;
     }
 
-    private StoryExpression? ReadExpressionProperty(JsonElement parent, string name, string pointer, bool valueOnly) =>
-        TryProperty(parent, name, pointer, out var element) ? CompileExpression(element, pointer + "/" + name, valueOnly) : null;
+    private StoryExpression? ReadExpressionProperty(JsonElement parent, string name, string pointer, bool valueOnly, string? segmentId = null, string? stepId = null) =>
+        TryProperty(parent, name, pointer, out var element) ? CompileExpression(element, pointer + "/" + name, valueOnly, segmentId, stepId) : null;
 
-    private StoryExpression? CompileExpression(JsonElement element, string pointer, bool valueOnly)
+    private StoryExpression? CompileExpression(JsonElement element, string pointer, bool valueOnly, string? segmentId = null, string? stepId = null)
     {
         var literal = ReadLiteral(element, pointer, reportInvalid: false);
         if (literal is not null) return new LiteralExpression(literal.Value);
         if (element.ValueKind != JsonValueKind.Array)
         {
-            Add(StoryDiagnosticCodes.InvalidValue, "Expression must be a literal or expression array.", pointer);
+            Add(StoryDiagnosticCodes.InvalidValue, "Expression must be a literal or expression array.", pointer, segmentId, stepId);
             return null;
         }
         var items = element.EnumerateArray().ToArray();
         if (items.Length == 0 || items[0].ValueKind != JsonValueKind.String)
         {
-            Add(StoryDiagnosticCodes.InvalidValue, "Expression array must start with an operator string.", pointer);
+            Add(StoryDiagnosticCodes.InvalidValue, "Expression array must start with an operator string.", pointer, segmentId, stepId);
             return null;
         }
         var op = items[0].GetString()!;
@@ -345,45 +345,45 @@ public sealed class StoryCompiler
         {
             if (items.Length != 2 || items[1].ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(items[1].GetString()))
             {
-                Add(StoryDiagnosticCodes.InvalidValue, "Variable expression must be ['var', <non-empty name>].", pointer);
+                Add(StoryDiagnosticCodes.InvalidValue, "Variable expression must be ['var', <non-empty name>].", pointer, segmentId, stepId);
                 return null;
             }
             return new VariableExpression(items[1].GetString()!);
         }
         if (valueOnly)
         {
-            Add(StoryDiagnosticCodes.InvalidValue, "Value argument only supports literals and variables.", pointer);
+            Add(StoryDiagnosticCodes.InvalidValue, "Value argument only supports literals and variables.", pointer, segmentId, stepId);
             return null;
         }
         if (op == "pred")
         {
             if (items.Length < 2 || items[1].ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(items[1].GetString()))
             {
-                Add(StoryDiagnosticCodes.InvalidValue, "Predicate expression requires a non-empty name.", pointer);
+                Add(StoryDiagnosticCodes.InvalidValue, "Predicate expression requires a non-empty name.", pointer, segmentId, stepId);
                 return null;
             }
             var args = new List<StoryExpression>();
             for (var index = 2; index < items.Length; index++)
             {
-                var argument = CompileExpression(items[index], pointer + "/" + index, true);
+                var argument = CompileExpression(items[index], pointer + "/" + index, true, segmentId, stepId);
                 if (argument is not null) args.Add(argument);
             }
             var name = items[1].GetString()!;
-            ValidateInvocation(name, args, new StoryLocation(_sourceId, pointer), isPredicate: true);
+            ValidateInvocation(name, args, new StoryLocation(_sourceId, pointer, segmentId, stepId), isPredicate: true);
             return new PredicateExpression(name, args);
         }
         if (op == "not" && items.Length == 2)
         {
-            var operand = CompileExpression(items[1], pointer + "/1", false);
+            var operand = CompileExpression(items[1], pointer + "/1", false, segmentId, stepId);
             return operand is null ? null : new UnaryExpression(op, operand);
         }
         if (op is "and" or "or" or "==" or "!=" or ">" or ">=" or "<" or "<=" && items.Length == 3)
         {
-            var left = CompileExpression(items[1], pointer + "/1", false);
-            var right = CompileExpression(items[2], pointer + "/2", false);
+            var left = CompileExpression(items[1], pointer + "/1", false, segmentId, stepId);
+            var right = CompileExpression(items[2], pointer + "/2", false, segmentId, stepId);
             return left is null || right is null ? null : new BinaryExpression(op, left, right);
         }
-        Add(StoryDiagnosticCodes.InvalidValue, $"Unsupported expression operator or arity '{op}'.", pointer);
+        Add(StoryDiagnosticCodes.InvalidValue, $"Unsupported expression operator or arity '{op}'.", pointer, segmentId, stepId);
         return null;
     }
 
@@ -397,10 +397,10 @@ public sealed class StoryCompiler
                 $"{(isPredicate ? "Predicate" : "Command")} '{name}' is not registered.", location.JsonPointer, location.SegmentId, location.StepId);
             return;
         }
-        ValidateArguments(name, args, schema, location);
+        ValidateArguments(name, args, schema, location, isPredicate);
     }
 
-    private void ValidateArguments(string name, IReadOnlyList<StoryExpression> args, StoryInvocationSchema schema, StoryLocation location)
+    private void ValidateArguments(string name, IReadOnlyList<StoryExpression> args, StoryInvocationSchema schema, StoryLocation location, bool isPredicate)
     {
         var variadic = schema.Parameters.LastOrDefault()?.Variadic == true;
         var minimum = schema.Parameters.Count(item => !item.Optional && !item.Variadic);
@@ -416,9 +416,12 @@ public sealed class StoryCompiler
             var parameter = index < schema.Parameters.Count ? schema.Parameters[index] : schema.Parameters[^1];
             if (parameter.Type is not null && args[index] is LiteralExpression literal && literal.Value.Kind != parameter.Type)
             {
+                var argPointer = isPredicate
+                    ? $"{location.JsonPointer}/{index + 2}"
+                    : $"{location.JsonPointer}/args/{index}";
                 Add(StoryDiagnosticCodes.ArgumentType,
                     $"Invocation '{name}' argument '{parameter.Name}' expects {parameter.Type}, got {literal.Value.Kind}.",
-                    location.JsonPointer + "/args/" + index, location.SegmentId, location.StepId);
+                    argPointer, location.SegmentId, location.StepId);
             }
         }
     }
@@ -524,20 +527,12 @@ public sealed class StoryCompiler
         return null;
     }
 
-    private bool? ReadOptionalBoolean(JsonElement parent, string name, string pointer)
-    {
-        if (!parent.TryGetProperty(name, out var value)) return null;
-        if (value.ValueKind is JsonValueKind.True or JsonValueKind.False) return value.GetBoolean();
-        Add(StoryDiagnosticCodes.InvalidValue, $"Property '{name}' must be boolean.", pointer + "/" + name);
-        return null;
-    }
-
     private StoryValue? ReadLiteral(JsonElement value, string pointer, bool reportInvalid = true)
     {
         if (value.ValueKind == JsonValueKind.String) return StoryValue.FromString(value.GetString()!);
         if (value.ValueKind is JsonValueKind.True or JsonValueKind.False) return StoryValue.FromBoolean(value.GetBoolean());
-        if (value.ValueKind == JsonValueKind.Number && value.TryGetDouble(out var number)) return StoryValue.FromNumber(number);
-        if (reportInvalid) Add(StoryDiagnosticCodes.InvalidValue, "Value must be string, number or boolean.", pointer);
+        if (value.ValueKind == JsonValueKind.Number && value.TryGetDouble(out var number) && double.IsFinite(number)) return StoryValue.FromNumber(number);
+        if (reportInvalid) Add(StoryDiagnosticCodes.InvalidValue, "Value must be string, finite number or boolean.", pointer);
         return null;
     }
 

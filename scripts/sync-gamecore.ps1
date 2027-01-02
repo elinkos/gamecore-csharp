@@ -208,7 +208,7 @@ if ($Verify) {
         if ($LASTEXITCODE -ne 0) {
             throw "C# Release 构建验证失败。"
         }
-        & dotnet test $sln -c Release --no-build --filter "Scope!=HostRepo" --nologo
+        & dotnet test $sln -c Release --no-build --nologo
         if ($LASTEXITCODE -ne 0) {
             throw "C# 测试验证失败。"
         }

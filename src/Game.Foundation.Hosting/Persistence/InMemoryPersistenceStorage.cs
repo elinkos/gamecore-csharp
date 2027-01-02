@@ -7,15 +7,13 @@ namespace Game.Foundation.Hosting.Persistence;
 public sealed class InMemoryPersistenceStorage : IPersistenceStorage
 {
     private readonly object _gate = new();
-    private readonly Dictionary<string, string> _entries;
+    private readonly Dictionary<string, string> _entries = new(StringComparer.Ordinal);
 
     public InMemoryPersistenceStorage()
-        : this(StringComparer.Ordinal)
     {
     }
 
     public InMemoryPersistenceStorage(IEnumerable<KeyValuePair<string, string>> initialEntries)
-        : this(StringComparer.Ordinal)
     {
         ArgumentNullException.ThrowIfNull(initialEntries);
         foreach (var entry in initialEntries)
@@ -23,11 +21,6 @@ public sealed class InMemoryPersistenceStorage : IPersistenceStorage
             _entries[PersistencePath.NormalizeRelativePath(entry.Key)] = entry.Value
                 ?? throw new ArgumentNullException(nameof(initialEntries));
         }
-    }
-
-    private InMemoryPersistenceStorage(StringComparer comparer)
-    {
-        _entries = new Dictionary<string, string>(comparer);
     }
 
     public string DescribeLocation(string logicalPath) =>

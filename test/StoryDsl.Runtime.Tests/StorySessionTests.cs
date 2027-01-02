@@ -145,6 +145,65 @@ public sealed class StorySessionTests
         Assert.Equal(StoryCursorStatus.StepBudgetExceeded, budgetExceeded.Status);
     }
 
+    [Fact]
+    public async Task StoryProgram_RoundTripsStoryValue_AndHandlesOptionalEmptyOutcomesAndNullFrames()
+    {
+        const string json = """
+            {
+              "version": 1,
+              "segments": [
+                {
+                  "name": "start",
+                  "steps": [
+                    {
+                      "kind": "interaction",
+                      "interaction": "notify",
+                      "properties": { "flag": true, "score": 3.5, "label": "hi" }
+                    },
+                    {
+                      "kind": "branch",
+                      "cases": [
+                        { "when": ["==", 3.5, 3.5], "steps": [{ "kind": "dialogue", "speaker": "N", "text": "OK" }] }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+            """;
+        var schema = new StorySchema()
+            .AddInteraction(new StoryInteractionSchema(
+                "notify",
+                new HashSet<string>(["flag", "score", "label"], StringComparer.Ordinal),
+                new HashSet<string>(StringComparer.Ordinal),
+                new HashSet<string>(StringComparer.Ordinal),
+                RequiresOutcome: false));
+        var program = new StoryCompiler().Compile("rt.json", json, new StoryCompileOptions { Schema = schema }).RequireProgram();
+
+        // 1. NativeAOT 源生成序列化/反序列化 StoryProgram（含 StoryValue）
+        var serialized = JsonSerializer.Serialize(program, StoryDslJsonContext.PortableDefault.StoryProgram);
+        var roundTripped = JsonSerializer.Deserialize(serialized, StoryDslJsonContext.PortableDefault.StoryProgram);
+        Assert.NotNull(roundTripped);
+        var step = Assert.IsType<InteractionStep>(roundTripped!.Segments["start"].Steps[0]);
+        Assert.True(step.Properties["flag"].Boolean);
+        Assert.Equal(3.5, step.Properties["score"].Number);
+        Assert.Equal("hi", step.Properties["label"].Text);
+
+        // 2. RequiresOutcome: false 且无 outcomes 时推进不死锁
+        var session = new StorySession(roundTripped, new StoryRunRequest("start", MaxExecutedSteps: 10));
+        var host = new RecordingStoryHost();
+        Assert.Equal(StoryCursorStatus.AwaitingInteraction, (await session.AdvanceAsync(host)).Status);
+        session.SubmitInteractionResult(new StoryInteractionResult("ignored"));
+        var next = await session.AdvanceAsync(host);
+        Assert.Equal(StoryCursorStatus.AwaitingDialogue, next.Status);
+        Assert.Equal("OK", next.Dialogue!.Text);
+
+        // 3. Restore 拒绝 null Frames（抛 StoryExecutionException 而非 ArgumentNullException）
+        Assert.Throws<StoryExecutionException>(() =>
+            StorySession.Restore(roundTripped, new StoryCursorSnapshot(
+                StoryCursorSnapshot.CurrentVersion, "start", false, null!, 0, 10, StoryCursorStatus.Ready)));
+    }
+
     private sealed class RecordingStoryHost : IStoryHost
     {
         public HashSet<string> Flags { get; } = new(StringComparer.Ordinal);

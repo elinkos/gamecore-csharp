@@ -36,8 +36,8 @@ git clone --branch main --single-branch https://github.com/elinkos/gamecore-lua.
 
 操作要求：
 1. 若本地已有目录则先执行 `git pull --ff-only`（或运行仓库内的 `scripts/sync-gamecore.ps1` / `.sh`）更新到最新 `main`；若无则先 `git clone` 到独立目录。不要修改这两个上游核心仓库的源码去塞入具体游戏的专有业务。
-2. 若当前做 C# 多品类新游戏，请遵循 `gamecore-csharp/docs/modular-multi-genre-guide.md` 走轨道 1（`Game.Core.Runtime.ModularGameRuntime` + `ModularRuntimeHost`），只组装需要的能力与自定义 `IGameCapability`，不要把新玩法硬塞进 `Game.Application.GameSession`。
-3. 若当前做 Lua 多品类新游戏，请使用 `gamecore-lua/kernel/multi/runtime.lua` 与对应 `adapters/`，通过 `game-config.json` 与自定义 capability 按需组合，不要修改旧版 `kernel/init.lua`。
+2. 若当前做 C# 多品类新游戏，请遵循 `gamecore-csharp/docs/modular-multi-genre-guide.md`，使用 `Game.Foundation.Runtime.ModularGameRuntime` + `Game.Foundation.Hosting.Runtime.ModularRuntimeHost`，按需引用 `Game.Modules.Economy`、`Game.Modules.Quests`、`Game.Modules.Cards`、`Game.Modules.TurnQueue` 与 `StoryDsl.Runtime`（历史 RPG / `GameSession` 实现已归档至远端标签 `archive/legacy-rpg`）。
+3. 若当前做 Lua 多品类新游戏，请使用 `gamecore-lua/kernel/multi/runtime.lua` 与对应 `adapters/`，通过 `game-config.json` 与自定义 capability 按需组合（历史 `kernel/init.lua` 与 `examples/guihe` 已归档至远端标签 `archive/legacy-rpg`）。
 4. 具体游戏的关卡、策划数据、剧情与美术业务全部放在独立的新游戏目录中。
 ```
 

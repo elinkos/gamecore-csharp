@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace StoryDsl;
@@ -106,6 +107,7 @@ public enum StoryValueKind
     String,
 }
 
+[JsonConverter(typeof(StoryValueJsonConverter))]
 public readonly record struct StoryValue
 {
     private StoryValue(StoryValueKind kind, bool boolean, double number, string? text)
@@ -136,6 +138,51 @@ public readonly record struct StoryValue
         StoryValueKind.String => Text ?? "",
         _ => "",
     };
+}
+
+public sealed class StoryValueJsonConverter : JsonConverter<StoryValue>
+{
+    public override StoryValue Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
+        reader.TokenType switch
+        {
+            JsonTokenType.True => StoryValue.FromBoolean(true),
+            JsonTokenType.False => StoryValue.FromBoolean(false),
+            JsonTokenType.Number => ReadFiniteNumber(ref reader),
+            JsonTokenType.String => StoryValue.FromString(reader.GetString()!),
+            _ => throw new JsonException($"StoryValue expects boolean, number, or string, got {reader.TokenType}."),
+        };
+
+    public override void Write(Utf8JsonWriter writer, StoryValue value, JsonSerializerOptions options)
+    {
+        switch (value.Kind)
+        {
+            case StoryValueKind.Boolean:
+                writer.WriteBooleanValue(value.Boolean);
+                break;
+            case StoryValueKind.Number:
+                if (!double.IsFinite(value.Number))
+                {
+                    throw new JsonException($"StoryValue number must be finite, got {value.Number}.");
+                }
+                writer.WriteNumberValue(value.Number);
+                break;
+            case StoryValueKind.String:
+                writer.WriteStringValue(value.Text ?? "");
+                break;
+            default:
+                throw new JsonException($"Unsupported StoryValueKind '{value.Kind}'.");
+        }
+    }
+
+    private static StoryValue ReadFiniteNumber(ref Utf8JsonReader reader)
+    {
+        var number = reader.GetDouble();
+        if (!double.IsFinite(number))
+        {
+            throw new JsonException($"StoryValue number must be finite, got {number}.");
+        }
+        return StoryValue.FromNumber(number);
+    }
 }
 
 public sealed record StoryLocation(string SourceId, string JsonPointer, string? SegmentId = null, string? StepId = null);

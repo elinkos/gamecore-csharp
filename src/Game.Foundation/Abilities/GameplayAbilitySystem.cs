@@ -145,7 +145,7 @@ public sealed record AbilitySystemSnapshot(
 /// 可独立运行，也可自动联动 <see cref="StatusEffectContainer"/> 与 <see cref="ModularSessionEventBus"/>。
 /// </para>
 /// </summary>
-public sealed class GameplayAbilitySystem
+public sealed class GameplayAbilitySystem : IDisposable
 {
     public const string DefaultExtensionModuleId = "core.abilities.gas";
     public const string ActivatedEventTopic = "ability.activated";
@@ -175,6 +175,7 @@ public sealed class GameplayAbilitySystem
     private bool _tagScratchInUse;
 
     private readonly StatusEffectContainer? _explicitStatusEffects;
+    private bool _disposed;
     private ModularRuntimeContext? _runtimeContext;
     private long _nextInstanceSeq = 1;
 
@@ -668,6 +669,7 @@ public sealed class GameplayAbilitySystem
         if (_active.TryGetValue(key, out var existing))
         {
             GameplayTagUtility.DecrementTagCounts(_activeOwnedTagCounts, existing.Entry.ExpandedOwnedTags);
+            PublishEvent(EndedEventTopic, new AbilityEndedEvent(key, existing.InstanceSeq, WasCanceled: true));
         }
 
         _active[key] = instance;
@@ -1199,12 +1201,29 @@ public sealed class GameplayAbilitySystem
             return;
         }
 
+        // 按 MaxAttributeId 依赖拓扑序（先钳制上限源属性，再钳制派生属性）确定性收敛。
+        var visited = new HashSet<string>(_attributes.Count, StringComparer.Ordinal);
         var keys = _attributes.Keys.OrderBy(static k => k, StringComparer.Ordinal).ToArray();
         for (var i = 0; i < keys.Length; i++)
         {
-            var slot = _attributes[keys[i]];
-            slot.BaseValue = ClampAttributeValue(slot, slot.BaseValue, isCurrentEval: false);
+            ClampAttributePostOrder(keys[i], visited);
         }
+    }
+
+    private void ClampAttributePostOrder(string id, HashSet<string> visited)
+    {
+        if (!visited.Add(id))
+        {
+            return;
+        }
+
+        var slot = _attributes[id];
+        if (slot.MaxAttributeId is not null && _attributes.ContainsKey(slot.MaxAttributeId))
+        {
+            ClampAttributePostOrder(slot.MaxAttributeId, visited);
+        }
+
+        slot.BaseValue = ClampAttributeValue(slot, slot.BaseValue, isCurrentEval: false);
     }
 
     private bool AddLooseTagNormalized(string key)
@@ -1467,6 +1486,37 @@ public sealed class GameplayAbilitySystem
 
         return list.Count == 0 ? [] : [.. list];
     }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        if (_explicitStatusEffects is not null)
+        {
+            _explicitStatusEffects.PeriodicTriggered -= HandlePeriodicTrigger;
+        }
+    }
+
+    internal void DetachExternalStatusEffects()
+    {
+        if (_explicitStatusEffects is not null)
+        {
+            _explicitStatusEffects.PeriodicTriggered -= HandlePeriodicTrigger;
+        }
+    }
+
+    internal void AttachExternalStatusEffects()
+    {
+        if (_explicitStatusEffects is not null && !_disposed)
+        {
+            _explicitStatusEffects.PeriodicTriggered -= HandlePeriodicTrigger;
+            _explicitStatusEffects.PeriodicTriggered += HandlePeriodicTrigger;
+        }
+    }
 }
 
 /// <summary>模块化运行时下的通用能力系统适配器（支持瞬发/回合/动作/策略全品类）。</summary>
@@ -1498,12 +1548,17 @@ public sealed class GameplayAbilityCapability : IGameCapability
                 StatusEffectContainer.PeriodicEventTopic,
                 System.HandlePeriodicTrigger);
         }
+        else
+        {
+            System.AttachExternalStatusEffects();
+        }
     }
 
     public void Teardown(ModularRuntimeContext context)
     {
         _periodicSubscription?.Dispose();
         _periodicSubscription = null;
+        System.DetachExternalStatusEffects();
         System.BindContext(null);
     }
 

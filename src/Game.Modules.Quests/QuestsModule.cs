@@ -73,6 +73,7 @@ public sealed class QuestTracker
     }
 
     private readonly Dictionary<string, QuestEntry> _catalog = new(StringComparer.Ordinal);
+    private readonly string[] _orderedQuestIds;
     private readonly Dictionary<string, QuestState> _states = new(StringComparer.Ordinal);
     private ModularRuntimeContext? _context;
 
@@ -119,6 +120,7 @@ public sealed class QuestTracker
             _catalog[qid] = new QuestEntry(def with { Id = qid }, objMap, prereqs);
         }
 
+        _orderedQuestIds = [.. _catalog.Keys.OrderBy(static k => k, StringComparer.Ordinal)];
         ValidatePrerequisitesAndCycles();
         ResetStates();
     }
@@ -178,8 +180,9 @@ public sealed class QuestTracker
 
         var needle = eventKey.Trim();
         var updated = 0;
-        foreach (var qid in _catalog.Keys.OrderBy(static k => k, StringComparer.Ordinal))
+        for (var q = 0; q < _orderedQuestIds.Length; q++)
         {
+            var qid = _orderedQuestIds[q];
             var st = _states[qid];
             if (st.Status != QuestStatus.Active)
             {
@@ -190,6 +193,11 @@ public sealed class QuestTracker
             var questTouched = false;
             foreach (var obj in entry.Definition.Objectives)
             {
+                if (st.Status != QuestStatus.Active)
+                {
+                    break;
+                }
+
                 if (!string.Equals(obj.EventKey, needle, StringComparison.Ordinal))
                 {
                     continue;
@@ -209,7 +217,7 @@ public sealed class QuestTracker
                 _context?.Events.Publish(ProgressChangedTopic, new QuestProgressChangedEvent(qid, oid, next, obj.TargetCount));
             }
 
-            if (questTouched && AreAllObjectivesComplete(entry, st))
+            if (questTouched && st.Status == QuestStatus.Active && AreAllObjectivesComplete(entry, st))
             {
                 st.Status = QuestStatus.ReadyToClaim;
                 PublishStatus(qid, QuestStatus.ReadyToClaim);
@@ -236,7 +244,7 @@ public sealed class QuestTracker
 
         st.Status = QuestStatus.Completed;
         PublishStatus(qid, QuestStatus.Completed);
-        UnlockDependents();
+        UnlockDependents(suppressEvents: false);
         return true;
     }
 
@@ -263,8 +271,9 @@ public sealed class QuestTracker
     public QuestsSnapshot ToSnapshot()
     {
         var list = new List<QuestProgressRecord>(_states.Count);
-        foreach (var qid in _states.Keys.OrderBy(static k => k, StringComparer.Ordinal))
+        for (var i = 0; i < _orderedQuestIds.Length; i++)
         {
+            var qid = _orderedQuestIds[i];
             var st = _states[qid];
             list.Add(new QuestProgressRecord(
                 qid,
@@ -281,6 +290,7 @@ public sealed class QuestTracker
         ArgumentNullException.ThrowIfNull(snapshot.Quests);
 
         var staged = new Dictionary<string, QuestState>(StringComparer.Ordinal);
+        var seenQuestIds = new HashSet<string>(StringComparer.Ordinal);
         foreach (var rec in snapshot.Quests)
         {
             if (rec is null || string.IsNullOrWhiteSpace(rec.QuestId) || !Enum.IsDefined(rec.Status))
@@ -289,22 +299,33 @@ public sealed class QuestTracker
             }
 
             var qid = rec.QuestId.Trim();
+            if (!seenQuestIds.Add(qid))
+            {
+                throw new InvalidDataException($"QuestsSnapshot contains duplicate quest ID '{qid}'.");
+            }
+
             if (!_catalog.TryGetValue(qid, out var entry))
             {
                 continue;
             }
 
             var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+            var seenObjectiveIds = new HashSet<string>(StringComparer.Ordinal);
             if (rec.ObjectiveCounts is not null)
             {
                 foreach (var (oid, val) in rec.ObjectiveCounts)
                 {
-                    if (val < 0)
+                    if (string.IsNullOrWhiteSpace(oid) || val < 0)
                     {
-                        throw new InvalidDataException($"QuestsSnapshot objective '{qid}/{oid}' has negative count {val}.");
+                        throw new InvalidDataException($"QuestsSnapshot objective '{qid}/{oid}' is invalid (value={val}).");
                     }
 
                     var key = oid.Trim();
+                    if (!seenObjectiveIds.Add(key))
+                    {
+                        throw new InvalidDataException($"QuestsSnapshot contains duplicate objective '{qid}/{key}'.");
+                    }
+
                     if (entry.ObjectivesById.TryGetValue(key, out var obj))
                     {
                         counts[key] = Math.Min(val, obj.TargetCount);
@@ -315,7 +336,7 @@ public sealed class QuestTracker
             staged[qid] = new QuestState(rec.Status, counts);
         }
 
-        foreach (var (qid, entry) in _catalog)
+        foreach (var qid in _orderedQuestIds)
         {
             if (!staged.ContainsKey(qid))
             {
@@ -327,34 +348,39 @@ public sealed class QuestTracker
 
         _states.Clear();
         foreach (var (qid, st) in staged) _states[qid] = st;
-        UnlockDependents();
+        UnlockDependents(suppressEvents: true);
     }
 
     private void ResetStates()
     {
         _states.Clear();
-        foreach (var qid in _catalog.Keys)
+        for (var i = 0; i < _orderedQuestIds.Length; i++)
         {
-            _states[qid] = new QuestState(QuestStatus.Locked, new Dictionary<string, int>(StringComparer.Ordinal));
+            _states[_orderedQuestIds[i]] = new QuestState(QuestStatus.Locked, new Dictionary<string, int>(StringComparer.Ordinal));
         }
 
-        UnlockDependents();
+        UnlockDependents(suppressEvents: true);
     }
 
-    private void UnlockDependents()
+    private void UnlockDependents(bool suppressEvents)
     {
         var progressed = true;
         while (progressed)
         {
             progressed = false;
-            foreach (var qid in _catalog.Keys.OrderBy(static k => k, StringComparer.Ordinal))
+            for (var i = 0; i < _orderedQuestIds.Length; i++)
             {
+                var qid = _orderedQuestIds[i];
                 var entry = _catalog[qid];
                 var st = _states[qid];
                 if (st.Status == QuestStatus.Locked && entry.Definition.AutoActivateWhenUnlocked && ArePrerequisitesCompleted(entry))
                 {
                     st.Status = entry.ObjectivesById.Count == 0 ? QuestStatus.ReadyToClaim : QuestStatus.Active;
-                    PublishStatus(qid, st.Status);
+                    if (!suppressEvents)
+                    {
+                        PublishStatus(qid, st.Status);
+                    }
+
                     progressed = true;
                 }
             }
@@ -392,8 +418,10 @@ public sealed class QuestTracker
 
     private void ValidatePrerequisitesAndCycles()
     {
-        foreach (var (qid, entry) in _catalog)
+        for (var i = 0; i < _orderedQuestIds.Length; i++)
         {
+            var qid = _orderedQuestIds[i];
+            var entry = _catalog[qid];
             foreach (var prereq in entry.Prerequisites)
             {
                 if (!_catalog.ContainsKey(prereq))
@@ -425,9 +453,9 @@ public sealed class QuestTracker
             visit[id] = 2;
         }
 
-        foreach (var qid in _catalog.Keys.OrderBy(static k => k, StringComparer.Ordinal))
+        for (var i = 0; i < _orderedQuestIds.Length; i++)
         {
-            Dfs(qid);
+            Dfs(_orderedQuestIds[i]);
         }
     }
 }

@@ -5,8 +5,7 @@ namespace Game.Foundation.Hosting.Persistence;
 
 /// <summary>
 /// 尽力而为的原子文件写入：先写同目录临时文件并 flush 到磁盘，再原子替换目标文件。
-/// 供 Godot 宿主侧全部本地 JSON 持久化（LocalSaveStore/LocalProfileStore/LocalOnlineIdentityStore/
-/// LocalOnlineSettingsStore/LocalUserSettingsStore）使用，替代直接 <c>File.WriteAllText</c> 覆写。
+/// 供 <see cref="FileSystemPersistenceStorage"/> 等本地 JSON 持久化使用，替代直接 <c>File.WriteAllText</c> 覆写。
 /// </summary>
 /// <remarks>
 /// 语义与边界（如实声明，不伪称跨平台绝对原子）：
@@ -24,9 +23,12 @@ namespace Game.Foundation.Hosting.Persistence;
 /// </remarks>
 public static class AtomicFileWriter
 {
+    private static readonly Encoding Utf8NoBom =
+        new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+
     /// <summary>把 <paramref name="contents"/> 以 UTF-8（无 BOM）原子写入 <paramref name="path"/>。</summary>
     public static void WriteAllText(string path, string contents) =>
-        WriteAllText(path, contents, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true));
+        WriteAllText(path, contents, Utf8NoBom);
 
     /// <summary>把 <paramref name="contents"/> 以指定编码原子写入 <paramref name="path"/>。</summary>
     public static void WriteAllText(string path, string contents, Encoding encoding) =>
@@ -51,7 +53,7 @@ public static class AtomicFileWriter
 
         ArgumentNullException.ThrowIfNull(writeContent);
 
-        // Godot GlobalizePath 返回的绝对路径可能使用正斜杠；Path/Directory/File API 均可处理混合分隔符。
+        // 宿主提供的绝对路径可能使用正斜杠；Path/Directory/File API 均可处理混合分隔符。
         var directory = Path.GetDirectoryName(path);
         if (string.IsNullOrWhiteSpace(directory))
         {

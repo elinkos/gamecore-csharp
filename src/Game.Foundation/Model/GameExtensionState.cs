@@ -7,7 +7,7 @@ namespace Game.Foundation.Model;
 
 /// <summary>
 /// 通用扩展状态包（GameId / 功能模块无关的持久化扩展槽位）：
-/// 供不同游戏或宿主模块按 moduleId 存取自定义 JSON 状态，无需修改 <see cref="GameState"/> 或 <see cref="SaveGame"/> 的固定 schema。
+/// 供不同游戏或宿主模块按 moduleId 存取自定义 JSON 状态。
 /// </summary>
 public sealed class GameExtensionState
 {

@@ -41,7 +41,7 @@ public sealed record ModularSectionPayload(int Version, JsonElement Data)
 }
 
 /// <summary>
-/// 模块化多题材存档信封：不绑定任何 RPG / 武侠字段，仅由活跃能力各自产出并消费对应 section。
+/// 模块化多品类存档信封：不绑定任何特定题材字段，仅由活跃能力各自产出并消费对应 section。
 /// </summary>
 public sealed record ModularSaveEnvelope(
     string Format,
@@ -56,7 +56,7 @@ public sealed record ModularSaveEnvelope(
 
 /// <summary>
 /// 单个可插拔能力契约（对齐 Lua kernel/multi 的 capability 模型）：
-/// 新建非 RPG 项目可仅组合所需能力，不依赖 <c>Game.Application.GameSession</c>。
+/// 游戏可按需组合所需能力。
 /// </summary>
 public interface IGameCapability
 {
@@ -675,6 +675,18 @@ public sealed class ModularGameRuntime : IDisposable
         var priorExtensions = Context.Extensions.Entries.Count == 0
             ? null
             : new Dictionary<string, string>(Context.Extensions.Entries, StringComparer.Ordinal);
+        var priorCapabilities = new List<(IGameCapability Capability, ModularSectionPayload? Payload)>(staged.Count);
+        foreach (var (capability, _) in staged)
+        {
+            ModularSectionPayload? priorPayload = null;
+            if (capability.TrySave(out var saved))
+            {
+                priorPayload = saved;
+            }
+
+            priorCapabilities.Add((capability, priorPayload));
+        }
+
         Context.Extensions.Clear();
         if (stagedExtensions is not null)
         {
@@ -684,15 +696,35 @@ public sealed class ModularGameRuntime : IDisposable
             }
         }
 
+        var appliedCount = 0;
         try
         {
             foreach (var (capability, payload) in staged)
             {
+                appliedCount++;
                 capability.Restore(payload);
             }
         }
         catch
         {
+            for (var i = appliedCount - 1; i >= 0; i--)
+            {
+                var (capability, priorPayload) = priorCapabilities[i];
+                if (priorPayload is null)
+                {
+                    continue;
+                }
+
+                try
+                {
+                    capability.Restore(priorPayload);
+                }
+                catch
+                {
+                    // 不吞掉触发回滚的原始异常；尽力恢复已完成能力。
+                }
+            }
+
             Context.Extensions.Clear();
             if (priorExtensions is not null)
             {

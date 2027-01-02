@@ -1,9 +1,8 @@
 using System.Text.Json;
+using Game.Foundation.Hosting.Persistence;
 using Game.Foundation.Persistence;
 using Game.Foundation.Runtime;
 using Game.Foundation.Serialization;
-using Game.Foundation.Hosting.Persistence;
-
 
 namespace Game.Foundation.Hosting.Runtime;
 
@@ -19,8 +18,7 @@ public enum ModularLoadFailureReason
 
 /// <summary>
 /// 引擎无关的模块化运行时宿主适配器：通过 <see cref="IPersistenceStorage"/> 与 NativeAOT JSON 源生成，
-/// 为任意品类 C# 游戏提供建档、槽位存/读档、命名存档、自动存档与迁移管线，
-/// 不触发或依赖 <c>Game.Application.GameSession</c> 中的 RPG/武侠专有服务。
+/// 为任意品类 C# 游戏提供建档、槽位存/读档、命名存档、自动存档与迁移管线。
 /// </summary>
 public sealed class ModularRuntimeHost : IDisposable
 {
@@ -29,6 +27,7 @@ public sealed class ModularRuntimeHost : IDisposable
     private const string AutoSaveFileName = "autosave.json";
     private const string NamedSubDirectory = "named";
 
+    private readonly object _gate = new();
     private readonly IPersistenceStorage _storage;
     private readonly Func<ModularGameRuntime> _createRuntime;
     private readonly ModularSaveMigrationChain? _migrations;
@@ -59,24 +58,53 @@ public sealed class ModularRuntimeHost : IDisposable
     /// <summary>新建一局模块化运行时并设为当前活跃实例（自动释放旧实例）。</summary>
     public ModularGameRuntime StartNew()
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        var runtime = _createRuntime()
-            ?? throw new InvalidOperationException("Runtime factory returned null.");
-        ReplaceCurrentRuntime(runtime);
-        return runtime;
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            var runtime = _createRuntime()
+                ?? throw new InvalidOperationException("Runtime factory returned null.");
+            ReplaceCurrentRuntime(runtime);
+            return runtime;
+        }
     }
 
-    public ModularGameRuntime EnsureStarted() => CurrentRuntime ?? StartNew();
+    public ModularGameRuntime EnsureStarted()
+    {
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            return CurrentRuntime ?? StartNewUnlocked();
+        }
+    }
 
     public bool HasSlot(int slotIndex)
     {
         ValidateSlotIndex(slotIndex);
-        return _storage.Exists(ResolveSlotPath(slotIndex));
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            return _storage.Exists(ResolveSlotPath(slotIndex));
+        }
     }
 
-    public bool HasAutoSave() => _storage.Exists(ResolveAutoSavePath());
+    public bool HasAutoSave()
+    {
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            return _storage.Exists(ResolveAutoSavePath());
+        }
+    }
 
-    public bool HasNamed(string saveKey) => _storage.Exists(ResolveNamedPath(saveKey));
+    public bool HasNamed(string saveKey)
+    {
+        var path = ResolveNamedPath(saveKey);
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            return _storage.Exists(path);
+        }
+    }
 
     public string SaveSlot(int slotIndex)
     {
@@ -124,19 +152,49 @@ public sealed class ModularRuntimeHost : IDisposable
     public bool DeleteSlot(int slotIndex)
     {
         ValidateSlotIndex(slotIndex);
-        return _storage.Delete(ResolveSlotPath(slotIndex));
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            return _storage.Delete(ResolveSlotPath(slotIndex));
+        }
     }
 
-    public bool DeleteAutoSave() => _storage.Delete(ResolveAutoSavePath());
+    public bool DeleteAutoSave()
+    {
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            return _storage.Delete(ResolveAutoSavePath());
+        }
+    }
 
-    public bool DeleteNamed(string saveKey) => _storage.Delete(ResolveNamedPath(saveKey));
+    public bool DeleteNamed(string saveKey)
+    {
+        var path = ResolveNamedPath(saveKey);
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            return _storage.Delete(path);
+        }
+    }
+
+    private ModularGameRuntime StartNewUnlocked()
+    {
+        var runtime = _createRuntime()
+            ?? throw new InvalidOperationException("Runtime factory returned null.");
+        ReplaceCurrentRuntime(runtime);
+        return runtime;
+    }
 
     private string SaveAtLogicalPath(string logicalPath)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        var runtime = EnsureStarted();
-        var json = runtime.SaveToJson(_indentedJson);
-        return _storage.WriteAllText(logicalPath, json);
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            var runtime = CurrentRuntime ?? StartNewUnlocked();
+            var json = runtime.SaveToJson(_indentedJson);
+            return _storage.WriteAllText(logicalPath, json);
+        }
     }
 
     private ModularGameRuntime LoadAtLogicalPathOrThrow(string logicalPath)
@@ -161,90 +219,99 @@ public sealed class ModularRuntimeHost : IDisposable
         out ModularLoadFailureReason failureReason,
         out string? errorMessage)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        var status = _storage.TryReadAllText(logicalPath, out var json, out var readError);
-        if (status == PersistenceReadStatus.NotFound)
+        lock (_gate)
         {
-            runtime = null;
-            failureReason = ModularLoadFailureReason.MissingSave;
-            errorMessage = $"Save '{_storage.DescribeLocation(logicalPath)}' does not exist.";
-            return false;
-        }
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            var status = _storage.TryReadAllText(logicalPath, out var json, out var readError);
+            if (status == PersistenceReadStatus.NotFound)
+            {
+                runtime = null;
+                failureReason = ModularLoadFailureReason.MissingSave;
+                errorMessage = $"Save '{_storage.DescribeLocation(logicalPath)}' does not exist.";
+                return false;
+            }
 
-        if (status != PersistenceReadStatus.Success || string.IsNullOrWhiteSpace(json))
-        {
-            runtime = null;
-            failureReason = status == PersistenceReadStatus.TransientIoExhausted
-                ? ModularLoadFailureReason.TransientIoExhausted
-                : ModularLoadFailureReason.InvalidFormat;
-            errorMessage = readError?.Message ?? $"Unable to read save '{_storage.DescribeLocation(logicalPath)}'.";
-            return false;
-        }
+            if (status != PersistenceReadStatus.Success || string.IsNullOrWhiteSpace(json))
+            {
+                runtime = null;
+                failureReason = status == PersistenceReadStatus.TransientIoExhausted
+                    ? ModularLoadFailureReason.TransientIoExhausted
+                    : ModularLoadFailureReason.InvalidFormat;
+                errorMessage = readError?.Message ?? $"Unable to read save '{_storage.DescribeLocation(logicalPath)}'.";
+                return false;
+            }
 
-        ModularSaveEnvelope? envelope;
-        try
-        {
-            envelope = JsonSerializer.Deserialize(json, FoundationJsonContext.PortableDefault.ModularSaveEnvelope);
-        }
-        catch (JsonException ex)
-        {
-            runtime = null;
-            failureReason = ModularLoadFailureReason.InvalidFormat;
-            errorMessage = $"Corrupt modular save JSON at '{_storage.DescribeLocation(logicalPath)}': {ex.Message}";
-            return false;
-        }
+            ModularSaveEnvelope? envelope;
+            try
+            {
+                envelope = JsonSerializer.Deserialize(json, FoundationJsonContext.PortableDefault.ModularSaveEnvelope);
+            }
+            catch (JsonException ex)
+            {
+                runtime = null;
+                failureReason = ModularLoadFailureReason.InvalidFormat;
+                errorMessage = $"Corrupt modular save JSON at '{_storage.DescribeLocation(logicalPath)}': {ex.Message}";
+                return false;
+            }
 
-        if (envelope is null)
-        {
-            runtime = null;
-            failureReason = ModularLoadFailureReason.InvalidFormat;
-            errorMessage = $"Save '{_storage.DescribeLocation(logicalPath)}' deserialized to null.";
-            return false;
-        }
+            if (envelope is null)
+            {
+                runtime = null;
+                failureReason = ModularLoadFailureReason.InvalidFormat;
+                errorMessage = $"Save '{_storage.DescribeLocation(logicalPath)}' deserialized to null.";
+                return false;
+            }
 
-        var candidate = _createRuntime()
-            ?? throw new InvalidOperationException("Runtime factory returned null.");
-        try
-        {
-            candidate.Restore(envelope, _migrations);
-        }
-        catch (ModularSaveMigrationException ex)
-        {
-            candidate.Dispose();
-            runtime = null;
-            failureReason = ex.DiagnosticCode == SaveDiagnosticCodes.GameIdMismatch
-                ? ModularLoadFailureReason.GameIdMismatch
-                : ModularLoadFailureReason.VersionUnsupported;
-            errorMessage = ex.Message;
-            return false;
-        }
-        catch (Exception ex) when (ex is InvalidDataException or JsonException)
-        {
-            candidate.Dispose();
-            runtime = null;
-            failureReason = ModularLoadFailureReason.InvalidFormat;
-            errorMessage = ex.Message;
-            return false;
-        }
+            var candidate = _createRuntime()
+                ?? throw new InvalidOperationException("Runtime factory returned null.");
+            try
+            {
+                candidate.Restore(envelope, _migrations);
+            }
+            catch (ModularSaveMigrationException ex)
+            {
+                candidate.Dispose();
+                runtime = null;
+                failureReason = ex.DiagnosticCode switch
+                {
+                    SaveDiagnosticCodes.GameIdMismatch => ModularLoadFailureReason.GameIdMismatch,
+                    SaveDiagnosticCodes.FormatInvalid => ModularLoadFailureReason.InvalidFormat,
+                    _ => ModularLoadFailureReason.VersionUnsupported,
+                };
+                errorMessage = ex.Message;
+                return false;
+            }
+            catch (Exception ex) when (ex is InvalidDataException or InvalidOperationException or JsonException)
+            {
+                candidate.Dispose();
+                runtime = null;
+                failureReason = ModularLoadFailureReason.InvalidFormat;
+                errorMessage = ex.Message;
+                return false;
+            }
 
-        ReplaceCurrentRuntime(candidate);
-        runtime = candidate;
-        failureReason = ModularLoadFailureReason.None;
-        errorMessage = null;
-        return true;
+            ReplaceCurrentRuntime(candidate);
+            runtime = candidate;
+            failureReason = ModularLoadFailureReason.None;
+            errorMessage = null;
+            return true;
+        }
     }
 
     public void Dispose()
     {
-        if (_disposed)
+        lock (_gate)
         {
-            return;
-        }
+            if (_disposed)
+            {
+                return;
+            }
 
-        _disposed = true;
-        var prior = CurrentRuntime;
-        CurrentRuntime = null;
-        prior?.Dispose();
+            _disposed = true;
+            var prior = CurrentRuntime;
+            CurrentRuntime = null;
+            prior?.Dispose();
+        }
     }
 
     private void ReplaceCurrentRuntime(ModularGameRuntime next)
@@ -267,10 +334,10 @@ public sealed class ModularRuntimeHost : IDisposable
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(saveKey);
         var trimmed = saveKey.Trim();
-        if (trimmed.Contains('/') || trimmed.Contains('\\'))
+        if (trimmed is "." or ".." || trimmed.Contains('/') || trimmed.Contains('\\'))
         {
             throw new ArgumentException(
-                $"Named save key '{saveKey}' must be a flat key without path separators.",
+                $"Named save key '{saveKey}' must be a flat key without path separators or dot segments.",
                 nameof(saveKey));
         }
 

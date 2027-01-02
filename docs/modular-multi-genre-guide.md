@@ -10,7 +10,8 @@
 | `Game.Foundation.Hosting` | `IPersistenceStorage`、`InMemoryPersistenceStorage`、`FileSystemPersistenceStorage`、`FileSystemUserDirectory`、`AtomicFileWriter`、`PathReadWriteLock`、`ModularRuntimeHost` | `Game.Foundation` |
 | `Game.Modules.Economy` | 多币种钱包、堆叠背包、原子交易、确定性权重掉落 | `Game.Foundation` |
 | `Game.Modules.Quests` | 任务前置依赖环检测、事件计数目标推进、领奖解锁 | `Game.Foundation` |
-| `Game.Modules.Cards` | 确定性牌堆/手牌/弃牌/消耗控制与先攻/阶段/AP 回合队列 | `Game.Foundation` |
+| `Game.Modules.Cards` | 确定性牌堆/手牌/弃牌/消耗控制 | `Game.Foundation` |
+| `Game.Modules.TurnQueue` | 先攻排序、阶段、行动点（AP）与存活状态回合队列 | `Game.Foundation` |
 | `StoryDsl.Runtime` | 独立剧情 DSL 运行时 | 仅 BCL（零 NuGet） |
 
 ---
@@ -30,6 +31,7 @@ using Game.Foundation.StatusEffects;
 using Game.Modules.Cards;
 using Game.Modules.Economy;
 using Game.Modules.Quests;
+using Game.Modules.TurnQueue;
 
 ModularGameRuntime CreateGameRuntime(IClock clock) =>
     new ModularRuntimeBuilder("star-bastion")

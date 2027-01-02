@@ -61,6 +61,8 @@ internal static class PersistencePath
         return string.Join('/', canonical);
     }
 
+    private static readonly char[] InvalidFileNameChars = Path.GetInvalidFileNameChars();
+
     private static bool HasInvalidFileNameChar(string segment)
     {
         foreach (var ch in segment)
@@ -71,7 +73,7 @@ internal static class PersistencePath
             }
         }
 
-        return segment.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0;
+        return segment.IndexOfAny(InvalidFileNameChars) >= 0;
     }
 
     private static bool IsWindowsReservedDeviceName(string segment)

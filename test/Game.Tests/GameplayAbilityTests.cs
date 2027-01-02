@@ -620,17 +620,52 @@ public sealed class GameplayAbilityTests
             Assert.Equal(Game.Foundation.Persistence.SaveDiagnosticCodes.FormatInvalid, ex.DiagnosticCode);
         }
 
-        // 3. capability.Restore 抛错时，Context.Extensions 必须回滚为原值
+        // 3. capability.Restore 抛错时，Context.Extensions 与前面已恢复的能力必须全部回滚为原值
+        var stateful = new StatefulTestCapability("keep_me", "before");
         using (var rt = new ModularRuntimeBuilder("ext-rollback")
+                   .AddCapability(stateful)
                    .AddCapability(new ThrowingRestoreCapability())
                    .Build())
         {
             rt.Context.Extensions.SetRaw("keep", "1");
-            Assert.Throws<InvalidOperationException>(() =>
-                rt.RestoreFromJson("""{"format":"modular-game.v1","version":1,"gameId":"ext-rollback","savedAtUtc":"2026-12-15T00:00:00Z","sections":{"core.extensions":{"version":1,"payloadJson":"{\"entries\":{\"keep\":\"99\"}}"},"test.throw":{"version":1,"payloadJson":"{}"}}}"""));
+            var ex = Assert.Throws<InvalidOperationException>(() =>
+                rt.RestoreFromJson("""{"format":"modular-game.v1","version":1,"gameId":"ext-rollback","savedAtUtc":"2026-12-15T00:00:00Z","sections":{"core.extensions":{"version":1,"data":{"entries":{"keep":"99"}}},"test.stateful":{"version":1,"data":{"value":"mutated"}},"test.throw":{"version":1,"data":{}}}}"""));
+            Assert.Equal("boom", ex.Message);
             Assert.True(rt.Context.Extensions.TryGetRaw("keep", out var kept));
             Assert.Equal("1", kept);
+            Assert.Equal("before", stateful.Value);
         }
+
+        // 3b. MaxAttributeId 依赖拓扑序钳制（max_hp 先钳制到 100，hp 随之钳制到 100 而非停留在 150）
+        var topoFx = new Game.Foundation.StatusEffects.StatusEffectContainer([]);
+        using (var topoGas = new GameplayAbilitySystem(
+                   [],
+                   [
+                       new AbilityAttributeSpec("hp", BaseValue: 150, MinValue: 0, MaxValue: 500, MaxAttributeId: "max_hp"),
+                       new AbilityAttributeSpec("max_hp", BaseValue: 200, MinValue: 0, MaxValue: 100),
+                   ],
+                   topoFx))
+        {
+            Assert.Equal(100, topoGas.GetAttributeBase("max_hp"));
+            Assert.Equal(100, topoGas.GetAttributeBase("hp"));
+        }
+
+        // 3c. Dispose 退订外部 StatusEffectContainer.PeriodicTriggered
+        var leakFx = new Game.Foundation.StatusEffects.StatusEffectContainer([
+            new Game.Foundation.StatusEffects.StatusEffectDefinition(
+                "dot", ["debuff"], Game.Foundation.StatusEffects.StatusEffectStackPolicy.Refresh,
+                MaxStacks: 1, PeriodTicks: 1, PeriodicAttributeId: "hp", PeriodicDelta: -5),
+        ]);
+        var leakGas = new GameplayAbilitySystem(
+            [],
+            [new AbilityAttributeSpec("hp", BaseValue: 50, MinValue: 0, MaxValue: 100)],
+            leakFx);
+        leakFx.Apply("dot", durationTicks: 5);
+        leakFx.Tick(1);
+        Assert.Equal(45, leakGas.GetAttributeBase("hp"));
+        leakGas.Dispose();
+        leakFx.Tick(1);
+        Assert.Equal(45, leakGas.GetAttributeBase("hp"));
 
         // 4. LocalizationCatalog 查询自动 Trim key
         var loc = new Game.Foundation.Localization.LocalizationCatalog(
@@ -743,9 +778,27 @@ public sealed class GameplayAbilityTests
         public void Restore(ModularSectionPayload payload) { }
     }
 
+    private sealed class StatefulTestCapability(string key, string initialValue) : IGameCapability
+    {
+        public string Id => "test.stateful";
+        public int SchemaVersion => 1;
+        public string Value { get; private set; } = initialValue;
+        public void Setup(ModularRuntimeContext context) { }
+        public void Teardown(ModularRuntimeContext context) { }
+        public bool TrySave(out ModularSectionPayload? payload)
+        {
+            var json = $"{{\"{key}\":\"{Value}\",\"value\":\"{Value}\"}}";
+            payload = new ModularSectionPayload(1, System.Text.Json.JsonDocument.Parse(json).RootElement.Clone());
+            return true;
+        }
+        public void Restore(ModularSectionPayload payload) =>
+            Value = payload.Data.GetProperty("value").GetString() ?? "";
+    }
+
     private sealed class ThrowingRestoreCapability : IGameCapability
     {
         public string Id => "test.throw";
+        public IReadOnlyList<string> DependsOn => ["test.stateful"];
         public int SchemaVersion => 1;
         public void Setup(ModularRuntimeContext context) { }
         public void Teardown(ModularRuntimeContext context) { }

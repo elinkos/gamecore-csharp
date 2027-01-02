@@ -14,6 +14,7 @@ public sealed class ArchitectureDependencyGuardTests
     [InlineData("Game.Modules.Economy")]
     [InlineData("Game.Modules.Quests")]
     [InlineData("Game.Modules.Cards")]
+    [InlineData("Game.Modules.TurnQueue")]
     [InlineData("StoryDsl.Runtime")]
     public void NonHostAssemblies_DoNotReferenceGodotSharp(string assemblyName)
     {
@@ -80,6 +81,7 @@ public sealed class ArchitectureDependencyGuardTests
     [InlineData("Game.Modules.Economy")]
     [InlineData("Game.Modules.Quests")]
     [InlineData("Game.Modules.Cards")]
+    [InlineData("Game.Modules.TurnQueue")]
     public void OptionalModules_ReferenceOnlyGameFoundation(string assemblyName)
     {
         var references = Inspect(assemblyName);
@@ -104,6 +106,7 @@ public sealed class ArchitectureDependencyGuardTests
     [InlineData("Game.Modules.Economy")]
     [InlineData("Game.Modules.Quests")]
     [InlineData("Game.Modules.Cards")]
+    [InlineData("Game.Modules.TurnQueue")]
     [InlineData("StoryDsl.Runtime")]
     public void RuleLayers_DoNotReferenceSystemNet(string assemblyName)
     {

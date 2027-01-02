@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFrameworks>net8.0;net10.0</TargetFrameworks>
+    <IsAotCompatible>true</IsAotCompatible>
+    <Description>Optional genre-agnostic turn queue, initiative order, phase, and action-point module for Game.Foundation. Zero NuGet dependencies.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Game.Foundation\Game.Foundation.csproj" />
+  </ItemGroup>
+
+</Project>
