@@ -14,13 +14,7 @@ internal static class ArchitectureGuardPaths
 
     public static string TestRoot => Path.Combine(RepoRoot, "test");
 
-    public static string GodotSourceRoot => Path.Combine(SrcRoot, "Game.Godot");
-
-    public static string InfrastructureSourceRoot => Path.Combine(SrcRoot, "Game.Infrastructure");
-
-    public static string ContentSourceRoot => Path.Combine(SrcRoot, "Game.Content");
-
-    /// <summary>非宿主（无 Godot）程序集与其 dll 文件名。</summary>
+    /// <summary>六个纯净非宿主（无引擎、无旧题材层）核心与可选模块程序集。</summary>
     public static IReadOnlyList<string> NonHostAssemblyNames { get; } =
     [
         "Game.Foundation",
@@ -28,11 +22,6 @@ internal static class ArchitectureGuardPaths
         "Game.Modules.Economy",
         "Game.Modules.Quests",
         "Game.Modules.Cards",
-        "Game.Core",
-        "Game.Content",
-        "Game.Application",
-        "Game.Infrastructure",
-        "Game.Headless",
         "StoryDsl.Runtime",
     ];
 
@@ -41,8 +30,6 @@ internal static class ArchitectureGuardPaths
 
     private static string FindRepositoryRoot()
     {
-        // 以「引擎无关核心」自身的构建标记定位仓库根：即使只检出核心子树、
-        // 没有 Godot 宿主解决方案（engine-free-rpg.sln），守卫也必须能运行。
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
         while (dir is not null && !IsRepositoryRoot(dir.FullName))
         {
@@ -53,7 +40,7 @@ internal static class ArchitectureGuardPaths
         {
             throw new InvalidOperationException(
                 "Architecture guard could not locate the repository root: " +
-                "no Directory.Build.props + src/Game.Core/Game.Core.csproj found above the " +
+                "no Directory.Build.props + src/Game.Foundation/Game.Foundation.csproj found above the " +
                 "test output directory. Refusing to run guards against an unknown tree.");
         }
 
@@ -62,5 +49,5 @@ internal static class ArchitectureGuardPaths
 
     private static bool IsRepositoryRoot(string directory) =>
         File.Exists(Path.Combine(directory, "Directory.Build.props")) &&
-        File.Exists(Path.Combine(directory, "src", "Game.Core", "Game.Core.csproj"));
+        File.Exists(Path.Combine(directory, "src", "Game.Foundation", "Game.Foundation.csproj"));
 }

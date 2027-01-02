@@ -11,8 +11,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- 仅供基础设施层与测试访问原子写盘、路径规范化与读写锁内部原语，不对外公开 API。 -->
-    <InternalsVisibleTo Include="Game.Infrastructure" />
+    <!-- 仅供测试访问原子写盘、路径规范化与读写锁内部原语，不对外公开 API。 -->
     <InternalsVisibleTo Include="Game.Tests" />
   </ItemGroup>
 

@@ -1,11 +1,8 @@
-using Xunit;
-
 namespace Game.Tests.Architecture;
 
 /// <summary>
-/// 引擎独立性守卫：通用核心必须能在没有游戏引擎的机器上构建与测试。
-/// 判定只看项目文件与核心解决方案文件，不依赖引擎构建产物，
-/// 因此本组测试在「只有核心子树」的检出上也能通过。
+/// 引擎独立性守卫：通用核心必须能在没有游戏引擎的机器上构建与测试，
+/// 且不包含已归档的旧题材层（保留在远端 tag archive/legacy-rpg）。
 /// </summary>
 public sealed class EngineIndependenceGuardTests
 {
@@ -25,7 +22,7 @@ public sealed class EngineIndependenceGuardTests
     }
 
     [Fact]
-    public void EngineFreeCoreSolution_ExistsAndExcludesEngineHost()
+    public void EngineFreeCoreSolution_ExistsContainsOnlyPureProjectsAndExcludesEngineHost()
     {
         var solutionPath = Path.Combine(
             ArchitectureGuardPaths.RepoRoot,
@@ -41,20 +38,12 @@ public sealed class EngineIndependenceGuardTests
         Assert.DoesNotContain("Game.Godot", text, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("Godot", text, StringComparison.OrdinalIgnoreCase);
 
-        foreach (var project in new[]
-                 {
-                     "StoryDsl.Runtime",
-                     "Game.Foundation",
-                     "Game.Foundation.Hosting",
-                     "Game.Modules.Economy",
-                     "Game.Modules.Quests",
-                     "Game.Modules.Cards",
-                     "Game.Core",
-                     "Game.Content",
-                     "Game.Application",
-                     "Game.Infrastructure",
-                     "Game.Headless",
-                 })
+        foreach (var archived in new[] { "Game.Core", "Game.Content", "Game.Application", "Game.Infrastructure", "Game.Headless" })
+        {
+            Assert.DoesNotContain(archived, text, StringComparison.Ordinal);
+        }
+
+        foreach (var project in ArchitectureGuardPaths.NonHostAssemblyNames)
         {
             Assert.Contains(project, text, StringComparison.Ordinal);
         }

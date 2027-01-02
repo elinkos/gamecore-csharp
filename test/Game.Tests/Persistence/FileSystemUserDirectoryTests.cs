@@ -1,5 +1,3 @@
-using Game.Infrastructure.Persistence;
-
 using Game.Foundation.Hosting.Persistence;
 
 namespace Game.Tests.Persistence;
@@ -10,7 +8,7 @@ namespace Game.Tests.Persistence;
 /// </summary>
 public sealed class FileSystemUserDirectoryTests : IDisposable
 {
-    private readonly string _root = PersistenceTestSupport.CreateTempRoot();
+    private readonly string _root = CreateTempRoot();
 
     [Fact]
     public void A1_NestedLogicalPath_ResolvesUnderRoot()
@@ -190,5 +188,27 @@ public sealed class FileSystemUserDirectoryTests : IDisposable
         Assert.False(File.Exists(resolved));
     }
 
-    public void Dispose() => PersistenceTestSupport.DeleteTempRoot(_root);
+    public void Dispose()
+    {
+        try
+        {
+            if (Directory.Exists(_root))
+            {
+                Directory.Delete(_root, recursive: true);
+            }
+        }
+        catch (IOException)
+        {
+        }
+        catch (UnauthorizedAccessException)
+        {
+        }
+    }
+
+    private static string CreateTempRoot()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "iml-user-dir-tests-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        return root;
+    }
 }

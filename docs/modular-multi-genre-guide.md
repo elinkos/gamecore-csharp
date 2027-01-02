@@ -1,17 +1,21 @@
 # C# 模块化多品类运行时指南（ModularGameRuntime）
 
-`engine-free-core` 提供两条清晰的接入轨道，既保留既有 RPG/武侠项目的零破坏兼容性，也让新立项的多品类游戏彻底摆脱传统 `Game.Application.GameSession` 的静态系统集合耦合：
+`engine-free-core` `main` 分支是一个纯净的、零题材、零 NuGet、双目标（`net8.0;net10.0`）且 `IsAotCompatible=true` 的跨引擎游戏核心。历史 `Game.Application.GameSession` 与武侠 RPG 层已完整归档在远端标签 `archive/legacy-rpg`。
 
-## 两条接入轨道
+## 模块结构
 
-| 轨道 | 核心入口 | 适用项目 | 依赖范围 |
-| :--- | :--- | :--- | :--- |
-| **轨道 1：模块化多品类运行时（新项目首选）** | `Game.Foundation` + `Game.Foundation.Hosting` + 按需引用 `Game.Modules.Economy` / `Game.Modules.Quests` / `Game.Modules.Cards` | 塔防、战棋、棋牌/卡牌肉鸽、模拟经营、RTS/动作、MMOARPG 客户端同步或自定义混搭品类 | 纯 BCL + NativeAOT STJ 源生成，**双目标零 NuGet、零引用 `Game.Core`、`StoryDsl.Runtime`、`Game.Application.GameSession`**；命名空间与程序集严格一致（`Game.Foundation.*` / `Game.Foundation.Hosting.*` / `Game.Modules.*`；架构守卫强制校验） |
-| **轨道 2：经典完整 RPG 整包** | `Game.Application.GameSession` + `LocalSaveStore` | 沿用既存剧情/门派/好感/炼丹/养成等完整机制的兼容项目 | `Game.Core` + `Game.Application` + `Game.Infrastructure` + `Game.Content` |
+| 程序集 | 角色 | 依赖 |
+| :--- | :--- | :--- |
+| `Game.Foundation` | 底座运行时、定步长仿真、类 UE GAS（层级 Tag / 充能 / 周期 DoT/HoT）、状态效果、本地化、Utility AI、可选联网同步 `NetworkSyncCapability` | 仅 BCL（零 NuGet） |
+| `Game.Foundation.Hosting` | `IPersistenceStorage`、`InMemoryPersistenceStorage`、`FileSystemPersistenceStorage`、`FileSystemUserDirectory`、`AtomicFileWriter`、`PathReadWriteLock`、`ModularRuntimeHost` | `Game.Foundation` |
+| `Game.Modules.Economy` | 多币种钱包、堆叠背包、原子交易、确定性权重掉落 | `Game.Foundation` |
+| `Game.Modules.Quests` | 任务前置依赖环检测、事件计数目标推进、领奖解锁 | `Game.Foundation` |
+| `Game.Modules.Cards` | 确定性牌堆/手牌/弃牌/消耗控制与先攻/阶段/AP 回合队列 | `Game.Foundation` |
+| `StoryDsl.Runtime` | 独立剧情 DSL 运行时 | 仅 BCL（零 NuGet） |
 
 ---
 
-## 轨道 1 快速装配示例（零 `GameSession` / 零武侠字段）
+## 快速装配示例
 
 ```csharp
 using Game.Foundation.Abilities;
@@ -23,8 +27,11 @@ using Game.Foundation.Networking;
 using Game.Foundation.Runtime;
 using Game.Foundation.Simulation;
 using Game.Foundation.StatusEffects;
+using Game.Modules.Cards;
+using Game.Modules.Economy;
+using Game.Modules.Quests;
 
-ModularGameRuntime CreateTowerDefenseRuntime(IClock clock) =>
+ModularGameRuntime CreateGameRuntime(IClock clock) =>
     new ModularRuntimeBuilder("star-bastion")
         .WithClock(clock)
         .AddCapability(new FixedStepSimulationCapability(new FixedStepOptions(StepDurationSeconds: 1.0 / 60.0)))
@@ -33,15 +40,17 @@ ModularGameRuntime CreateTowerDefenseRuntime(IClock clock) =>
         ]))
         .AddCapability(new LocalizationCapability("zh-CN", tables))
         .AddCapability(new UtilityAiCapability())
-        .AddCapability(new GameplayAbilityCapability(abilities, attributes)) // 通用类 UE GAS：O(1) 层级父子 Tag、周期 DoT/HoT 联动、充能与属性集
+        .AddCapability(new GameplayAbilityCapability(abilities, attributes))
+        .AddCapability(new EconomyCapability(initialCurrencies: new Dictionary<string, long> { ["gold"] = 50 }))
+        .AddCapability(new QuestsCapability(questDefs))
+        .AddCapability(new CardsCapability(initialDeck: ["strike", "defend"], maxHandSize: 5))
+        .AddCapability(new TurnQueueCapability(phases: ["draw", "main", "end"], defaultMaxAp: 3))
         .AddCapability(new NetworkSyncCapability(myEngineTransport)) // 仅联机/MMOARPG按需挂载
-        .AddCapability(new MyWaveDirectorCapability()) // 自定义游戏能力，可声明 DependsOn
         .Build();
 
-// 可选：接入 IPersistenceStorage（本地磁盘 / 内存 / 宿主自定义云存或 WASM 存储）
 var host = new ModularRuntimeHost(
     storage: new InMemoryPersistenceStorage(),
-    createRuntime: () => CreateTowerDefenseRuntime(SystemClock.Instance),
+    createRuntime: () => CreateGameRuntime(SystemClock.Instance),
     migrations: myMigrationChain);
 
 var runtime = host.StartNew();
@@ -58,10 +67,10 @@ host.SaveSlot(1);
    - 每个能力实现 `IGameCapability`，仅声明自身 `Id`、`SchemaVersion` 与 `DependsOn`。
    - `Build()` 自动执行拓扑排序并检测缺失依赖或循环依赖；若任一能力 `Setup()` 异常，已初始化能力会按**逆序**自动 `Teardown()` 回滚。
 2. **运行时事件总线与服务定位（`ModularRuntimeContext`）**
-   - `Events`（`ModularSessionEventBus`）为强类型、单局实例级事件总线，不引入全局静态事件污染。
+   - `Events`（`ModularSessionEventBus`）为强类型、单局实例级事件总线。
    - `RegisterService<T>` / `GetService<T>` 用于能力间松耦合协作。
 3. **纯净模块化存档信封（`ModularSaveEnvelope` + `ModularSectionPayload`）**
    - 存档 JSON 结构仅包含 `{ format, version, gameId, savedAtUtc, sections }`。
-   - 未注册任何不需要的能力时，存档体中不会出现半点多余 RPG/题材字段；每个自定义能力通过 STJ Source-Generation `JsonTypeInfo<T>` 序列化自己的 `sections[capabilityId]`，保持 **100% NativeAOT（零反射）** 兼容。
+   - 通过 STJ Source-Generation `JsonTypeInfo<T>` 序列化各能力节，保持 **100% NativeAOT（零反射）** 兼容。
 4. **两级确定性迁移链（`ModularSaveMigrationChain`）**
    - 支持先升级信封版本（`RegisterEnvelopeMigration`），再按能力 ID 升级各自 section schema（`RegisterSectionMigration`），并保留统一的 `GameId` 校验与诊断错误码。

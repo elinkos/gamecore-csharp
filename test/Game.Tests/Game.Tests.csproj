@@ -21,20 +21,12 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\src\Game.Application\Game.Application.csproj" />
-    <ProjectReference Include="..\..\src\Game.Core\Game.Core.csproj" />
-    <ProjectReference Include="..\..\src\Game.Content\Game.Content.csproj" />
-    <ProjectReference Include="..\..\src\Game.Infrastructure\Game.Infrastructure.csproj" />
-    <ProjectReference Include="..\..\src\Game.Headless\Game.Headless.csproj" />
+    <ProjectReference Include="..\..\src\Game.Foundation\Game.Foundation.csproj" />
+    <ProjectReference Include="..\..\src\Game.Foundation.Hosting\Game.Foundation.Hosting.csproj" />
     <ProjectReference Include="..\..\src\Game.Modules.Economy\Game.Modules.Economy.csproj" />
     <ProjectReference Include="..\..\src\Game.Modules.Quests\Game.Modules.Quests.csproj" />
     <ProjectReference Include="..\..\src\Game.Modules.Cards\Game.Modules.Cards.csproj" />
-  </ItemGroup>
-
-  <ItemGroup>
-    <Content Include="..\..\src\Game.Content\SampleData\**\*.json" Link="SampleData\%(RecursiveDir)%(Filename)%(Extension)">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </Content>
+    <ProjectReference Include="..\..\src\StoryDsl.Runtime\StoryDsl.Runtime.csproj" />
   </ItemGroup>
 
 </Project>

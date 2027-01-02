@@ -1,5 +1,4 @@
-using Game.Infrastructure.Persistence;
-
+using System.Diagnostics;
 using Game.Foundation.Hosting.Persistence;
 
 namespace Game.Tests.Persistence;
@@ -140,6 +139,51 @@ public sealed class AtomicFileWriterTests : IDisposable
         Assert.True(File.Exists(path));
         Assert.Equal("{\"ok\":true}", File.ReadAllText(path));
         AssertTempDirectoryClean();
+    }
+
+    [Fact]
+    public void PathReadWriteLock_WriteLockHoldsOnlyRenameSegment_AndReusesLockEntry()
+    {
+        var directory = Path.Combine(_root, "lock-check");
+        Directory.CreateDirectory(directory);
+        var path = Path.Combine(directory, "slot.json");
+        var smallContent = "{\"pad\":\"small\"}";
+        var largeContent = "{\"pad\":\"" + new string('x', 2_000_000) + "\"}";
+
+        var registeredBefore = PathReadWriteLock.CountRegisteredUnder(_root);
+        using (PathReadWriteLock.AcquireRead(path))
+        {
+            Assert.Equal(registeredBefore + 1, PathReadWriteLock.CountRegisteredUnder(_root));
+        }
+
+        // 重复读/写不得增加锁表项
+        AtomicFileWriter.WriteAllText(path, smallContent);
+        var small = Measure(smallContent, path, rounds: 10);
+        var large = Measure(largeContent, path, rounds: 10);
+
+        Assert.True(small.Hold > 0 && large.Hold > 0);
+        Assert.True(small.Hold < small.Total);
+        Assert.True(large.Hold < large.Total);
+        Assert.True(large.Total > small.Total);
+        Assert.True(large.Hold <= Math.Max(small.Hold * 2.0, small.Hold + 5.0));
+
+        static (double Hold, double Total) Measure(string content, string targetPath, int rounds)
+        {
+            AtomicFileWriter.WriteAllText(targetPath, content);
+            var holdTotal = 0d;
+            var totalTotal = 0d;
+            for (var index = 0; index < rounds; index++)
+            {
+                var total = Stopwatch.StartNew();
+                AtomicFileWriter.WriteAllText(targetPath, content);
+                total.Stop();
+
+                holdTotal += AtomicFileWriter.LastWriteLockHoldDuration.TotalMilliseconds;
+                totalTotal += total.Elapsed.TotalMilliseconds;
+            }
+
+            return (holdTotal / rounds, totalTotal / rounds);
+        }
     }
 
     public void Dispose()

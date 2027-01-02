@@ -1,17 +1,13 @@
 using System.Text.Json.Serialization;
 using Game.Foundation.Abstractions;
+using Game.Foundation.Hosting.Persistence;
+using Game.Foundation.Hosting.Runtime;
 using Game.Foundation.Localization;
-using Game.Core.Persistence;
 using Game.Foundation.Runtime;
-using Game.Core.Serialization;
+using Game.Foundation.Serialization;
 using Game.Foundation.Simulation;
 using Game.Foundation.StatusEffects;
-using Game.Infrastructure.Persistence;
-using Game.Foundation.Hosting.Runtime;
 using Xunit;
-
-using Game.Foundation.Serialization;
-using Game.Foundation.Hosting.Persistence;
 
 namespace Game.Tests;
 

@@ -1,18 +1,8 @@
-using System.Text.Json;
-using Game.Application;
-using Game.Foundation.Abstractions;
 using Game.Foundation.Ai;
 using Game.Foundation.Localization;
-using Game.Core.Model;
-using Game.Core.Persistence;
-using Game.Core.Serialization;
+using Game.Foundation.Model;
 using Game.Foundation.Simulation;
 using Game.Foundation.StatusEffects;
-using Game.Infrastructure.Persistence;
-using Game.Tests.Persistence;
-
-using Game.Foundation.Model;
-using Game.Foundation.Hosting.Persistence;
 
 namespace Game.Tests;
 
@@ -42,7 +32,7 @@ public sealed class GenericCoreModulesTests
         Assert.True(step2.Clamped);
         Assert.Equal(5L, scheduler.CurrentTick);
 
-        // Save and restore via GameState.Extensions (NativeAOT source-gen JSON)
+        // Save and restore via GameExtensionState (NativeAOT source-gen JSON)
         var extensions = new GameExtensionState();
         scheduler.SetTimeScale(2.0);
         scheduler.SetPaused(true);
@@ -191,70 +181,5 @@ public sealed class GenericCoreModulesTests
         Assert.NotNull(decision);
         Assert.Equal("alpha_attack", decision!.ActionId); // ties broken cleanly by ordinal ActionId
         Assert.Equal(1.0, decision.Score, precision: 6);
-    }
-
-    [Fact]
-    public void SaveMigrationChain_UpgradesOldEnvelopeAcrossLocalSaveStoreAndSessionLoad()
-    {
-        var previousVersion = SaveGame.CurrentVersion - 1;
-        var session = PersistenceTestSupport.CreateSession(silver: 250, round: 3);
-        var currentSave = session.SaveGameService.CreateSave();
-        var legacySave = currentSave with { Version = previousVersion };
-
-        var migrationChain = new SaveMigrationChain(
-        [
-            new TestStepMigration(previousVersion, SaveGame.CurrentVersion),
-        ]);
-
-        // 1) LocalSaveStore reads and migrates legacy save via explicit chain
-        var storage = new InMemoryPersistenceStorage();
-        var clock = new FixedClock(new DateTimeOffset(2026, 12, 15, 0, 0, 0, TimeSpan.Zero));
-        var legacyEnvelope = new LocalSaveEnvelope(LocalSaveEnvelope.CurrentVersion, legacySave, clock.UtcNow);
-        storage.WriteAllText(
-            "saves/save-slot-1.json",
-            JsonSerializer.Serialize(legacyEnvelope, GameInfrastructureJsonContext.PortableDefault.LocalSaveEnvelope));
-
-        var defaultStore = LocalSaveStore.FromStorage(storage, () => session.SaveGameService.CreateSave(), clock: clock);
-        Assert.False(defaultStore.TryLoad(1, out _, out var defaultFailure));
-        Assert.Equal(LocalSaveReadFailureReason.SaveVersionMismatch, defaultFailure);
-
-        var migratingStore = LocalSaveStore.FromStorage(
-            storage,
-            () => session.SaveGameService.CreateSave(),
-            clock: clock,
-            migrationChain: migrationChain);
-        Assert.True(migratingStore.TryLoad(1, out var migratedEnvelope, out var failureReason));
-        Assert.Equal(LocalSaveReadFailureReason.None, failureReason);
-        Assert.Equal(SaveGame.CurrentVersion, migratedEnvelope!.SaveGame.Version);
-        Assert.Equal("migrated_v_prev", migratedEnvelope.SaveGame.ExtensionStates!.Entries["core.migration.audit"]);
-
-        // 2) SaveGameService.LoadSave directly accepts explicit SaveMigrationChain
-        var targetSession = PersistenceTestSupport.CreateSession(silver: 10, round: 1);
-        targetSession.SaveGameService.LoadSave(legacySave, migrationChain);
-        Assert.Equal(250, targetSession.State.Currency.Silver);
-        Assert.True(targetSession.State.Extensions.TryGetRaw("core.migration.audit", out var audit));
-        Assert.Equal("migrated_v_prev", audit);
-    }
-
-    private sealed class FixedClock(DateTimeOffset utcNow) : IClock
-    {
-        public DateTimeOffset UtcNow => utcNow;
-    }
-
-    private sealed class TestStepMigration(int fromVersion, int toVersion) : ISaveMigration
-    {
-        public int FromVersion => fromVersion;
-        public int ToVersion => toVersion;
-
-        public SaveGame Apply(SaveGame saveGame)
-        {
-            var ext = GameExtensionState.Restore(saveGame.ExtensionStates);
-            ext.SetRaw("core.migration.audit", "migrated_v_prev");
-            return saveGame with
-            {
-                Version = ToVersion,
-                ExtensionStates = ext.ToRecord(),
-            };
-        }
     }
 }
