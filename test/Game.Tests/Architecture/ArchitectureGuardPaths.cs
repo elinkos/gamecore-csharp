@@ -25,6 +25,9 @@ internal static class ArchitectureGuardPaths
     [
         "Game.Foundation",
         "Game.Foundation.Hosting",
+        "Game.Modules.Economy",
+        "Game.Modules.Quests",
+        "Game.Modules.Cards",
         "Game.Core",
         "Game.Content",
         "Game.Application",

@@ -6,7 +6,7 @@
 
 | 轨道 | 核心入口 | 适用项目 | 依赖范围 |
 | :--- | :--- | :--- | :--- |
-| **轨道 1：模块化多品类运行时（新项目首选）** | `Game.Foundation` + `Game.Foundation.Hosting`（含 `IPersistenceStorage` / `FileSystemPersistenceStorage` / `InMemoryPersistenceStorage` / `ModularRuntimeHost`） | 塔防、战棋、卡牌肉鸽、模拟经营、RTS/动作、MMOARPG 客户端同步或自定义混搭品类 | 纯 BCL + NativeAOT STJ 源生成，**双目标零 NuGet、零引用 `Game.Core`、`StoryDsl.Runtime`、`Game.Application.GameSession`**；命名空间与程序集严格一致（`Game.Foundation.*` / `Game.Foundation.Hosting.*`；架构守卫 `GameFoundationHosting_ReferencesOnlyGameFoundation` 强制校验） |
+| **轨道 1：模块化多品类运行时（新项目首选）** | `Game.Foundation` + `Game.Foundation.Hosting` + 按需引用 `Game.Modules.Economy` / `Game.Modules.Quests` / `Game.Modules.Cards` | 塔防、战棋、棋牌/卡牌肉鸽、模拟经营、RTS/动作、MMOARPG 客户端同步或自定义混搭品类 | 纯 BCL + NativeAOT STJ 源生成，**双目标零 NuGet、零引用 `Game.Core`、`StoryDsl.Runtime`、`Game.Application.GameSession`**；命名空间与程序集严格一致（`Game.Foundation.*` / `Game.Foundation.Hosting.*` / `Game.Modules.*`；架构守卫强制校验） |
 | **轨道 2：经典完整 RPG 整包** | `Game.Application.GameSession` + `LocalSaveStore` | 沿用既存剧情/门派/好感/炼丹/养成等完整机制的兼容项目 | `Game.Core` + `Game.Application` + `Game.Infrastructure` + `Game.Content` |
 
 ---

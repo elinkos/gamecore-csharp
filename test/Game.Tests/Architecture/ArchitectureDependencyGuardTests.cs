@@ -16,6 +16,9 @@ public sealed class ArchitectureDependencyGuardTests
     [Theory]
     [InlineData("Game.Foundation")]
     [InlineData("Game.Foundation.Hosting")]
+    [InlineData("Game.Modules.Economy")]
+    [InlineData("Game.Modules.Quests")]
+    [InlineData("Game.Modules.Cards")]
     [InlineData("Game.Core")]
     [InlineData("Game.Content")]
     [InlineData("Game.Application")]
@@ -69,6 +72,28 @@ public sealed class ArchitectureDependencyGuardTests
             $"but references: {string.Join(", ", forbidden)}");
     }
 
+    [Theory]
+    [InlineData("Game.Modules.Economy")]
+    [InlineData("Game.Modules.Quests")]
+    [InlineData("Game.Modules.Cards")]
+    public void OptionalModules_ReferenceOnlyGameFoundation(string assemblyName)
+    {
+        var references = Inspect(assemblyName);
+
+        var forbidden = references
+            .Where(name => (name.StartsWith("Game.", StringComparison.Ordinal)
+                    && !string.Equals(name, "Game.Foundation", StringComparison.Ordinal))
+                || name.StartsWith("StoryDsl", StringComparison.Ordinal)
+                || name.StartsWith("System.Net", StringComparison.Ordinal)
+                || name.StartsWith("Godot", StringComparison.Ordinal))
+            .ToList();
+
+        Assert.True(
+            forbidden.Count == 0,
+            $"{assemblyName} must only depend on Game.Foundation and BCL, " +
+            $"but references: {string.Join(", ", forbidden)}");
+    }
+
     [Fact]
     public void GameCore_DoesNotReferenceHigherGameAssemblies()
     {
@@ -118,6 +143,9 @@ public sealed class ArchitectureDependencyGuardTests
     [Theory]
     [InlineData("Game.Foundation")]
     [InlineData("Game.Foundation.Hosting")]
+    [InlineData("Game.Modules.Economy")]
+    [InlineData("Game.Modules.Quests")]
+    [InlineData("Game.Modules.Cards")]
     [InlineData("Game.Core")]
     [InlineData("Game.Content")]
     [InlineData("Game.Application")]

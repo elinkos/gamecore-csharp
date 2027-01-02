@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFrameworks>net8.0;net10.0</TargetFrameworks>
+    <IsAotCompatible>true</IsAotCompatible>
+    <Description>Optional genre-agnostic economy module for Game.Foundation: multi-currency wallet, stackable inventory, atomic transactions, and deterministic weighted loot tables. Zero RPG, zero StoryDsl.Runtime, zero NuGet dependencies.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Game.Foundation\Game.Foundation.csproj" />
+  </ItemGroup>
+
+</Project>

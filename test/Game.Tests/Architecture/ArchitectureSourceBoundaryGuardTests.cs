@@ -399,6 +399,15 @@ public sealed class ArchitectureSourceBoundaryGuardTests
             Path.Combine(ArchitectureGuardPaths.SrcRoot, "Game.Foundation.Hosting"),
             coreRules));
         violations.AddRange(SourceRuleScanner.Scan(
+            Path.Combine(ArchitectureGuardPaths.SrcRoot, "Game.Modules.Economy"),
+            coreRules));
+        violations.AddRange(SourceRuleScanner.Scan(
+            Path.Combine(ArchitectureGuardPaths.SrcRoot, "Game.Modules.Quests"),
+            coreRules));
+        violations.AddRange(SourceRuleScanner.Scan(
+            Path.Combine(ArchitectureGuardPaths.SrcRoot, "Game.Modules.Cards"),
+            coreRules));
+        violations.AddRange(SourceRuleScanner.Scan(
             Path.Combine(ArchitectureGuardPaths.SrcRoot, "Game.Core"),
             coreRules));
 

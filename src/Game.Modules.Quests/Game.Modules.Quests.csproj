@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFrameworks>net8.0;net10.0</TargetFrameworks>
+    <IsAotCompatible>true</IsAotCompatible>
+    <Description>Optional genre-agnostic quest and achievement state machine for Game.Foundation: prerequisites, multi-objective counters, event-driven progression, and claimable lifecycle. Zero RPG, zero StoryDsl.Runtime, zero NuGet dependencies.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Game.Foundation\Game.Foundation.csproj" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFrameworks>net8.0;net10.0</TargetFrameworks>
+    <IsAotCompatible>true</IsAotCompatible>
+    <Description>Optional genre-agnostic cards/deck and turn-queue modules for Game.Foundation: deterministic zones/shuffle/draw/play/discard and initiative/phase/AP turn scheduler. Zero RPG, zero StoryDsl.Runtime, zero NuGet dependencies.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Game.Foundation\Game.Foundation.csproj" />
+  </ItemGroup>
+
+</Project>

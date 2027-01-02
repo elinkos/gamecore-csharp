@@ -26,6 +26,9 @@
     <ProjectReference Include="..\..\src\Game.Content\Game.Content.csproj" />
     <ProjectReference Include="..\..\src\Game.Infrastructure\Game.Infrastructure.csproj" />
     <ProjectReference Include="..\..\src\Game.Headless\Game.Headless.csproj" />
+    <ProjectReference Include="..\..\src\Game.Modules.Economy\Game.Modules.Economy.csproj" />
+    <ProjectReference Include="..\..\src\Game.Modules.Quests\Game.Modules.Quests.csproj" />
+    <ProjectReference Include="..\..\src\Game.Modules.Cards\Game.Modules.Cards.csproj" />
   </ItemGroup>
 
   <ItemGroup>

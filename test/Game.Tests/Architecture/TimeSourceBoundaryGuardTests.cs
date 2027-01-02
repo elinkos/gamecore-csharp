@@ -62,6 +62,9 @@ public sealed class TimeSourceBoundaryGuardTests
         var violations = new List<SourceScanViolation>();
         violations.AddRange(ScanLayer("Game.Foundation", ClockImplementationFile));
         violations.AddRange(ScanLayer("Game.Foundation.Hosting"));
+        violations.AddRange(ScanLayer("Game.Modules.Economy"));
+        violations.AddRange(ScanLayer("Game.Modules.Quests"));
+        violations.AddRange(ScanLayer("Game.Modules.Cards"));
         violations.AddRange(ScanLayer("Game.Core"));
         violations.AddRange(ScanLayer("Game.Application"));
         violations.AddRange(ScanLayer("Game.Infrastructure", InfrastructureTimeExemptions));
